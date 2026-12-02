@@ -10,7 +10,7 @@ Forbid the movements across the median first, with the game's turn signs or Traf
 
 ## Build
 
-Needs Cities: Skylines II (built against 1.6.4f1), a .NET SDK with the Roslyn compiler, and Node.js for the UI module.
+Needs Cities: Skylines II (built against 1.7.0f1), a .NET SDK with the Roslyn compiler, and Node.js for the UI module.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\CS2\build.ps1
