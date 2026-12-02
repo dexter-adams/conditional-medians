@@ -156,6 +156,14 @@ namespace ConditionalMedians2
                 math.lengthsq(Tangent(1f) + other.Tangent(1f)) <= 0.0001f;
         }
 
+        // What Joins measures, for the diagnostics of a fit it refused.
+        internal string JoinReport(NativeCurbFit other, float3 start, float3 end, float2 startDirection, float2 endDirection) =>
+            $"start {math.distance(Curb(0f), start):F3} m, end {math.distance(other.Curb(0f), end):F3} m, " +
+            $"seam {math.distance(Curb(1f), other.Curb(1f)):F4} m, " +
+            $"start tangent {math.dot(math.normalizesafe(Tangent(0f).xz), startDirection):F5}, " +
+            $"end tangent {math.dot(math.normalizesafe(-other.Tangent(0f).xz), endDirection):F5}, " +
+            $"seam tangent {math.length(Tangent(1f) + other.Tangent(1f)):F4}";
+
         internal static void Fit(MedianRibbon ribbon, RailPair first, RailPair second,
             out NativeCurbFit firstLeft, out NativeCurbFit firstRight,
             out NativeCurbFit secondLeft, out NativeCurbFit secondRight)

@@ -69,9 +69,7 @@ namespace ConditionalMedians2
             base.InitializeRaycast();
             m_ToolRaycastSystem.typeMask = TypeMask.Net;
             m_ToolRaycastSystem.netLayerMask = Layer.Road;
-            // Ground only: a bridge over a junction must not hide it, and elevated
-            // junctions cannot be closed anyway.
-            m_ToolRaycastSystem.collisionMask = CollisionMask.OnGround;
+            m_ToolRaycastSystem.collisionMask = CollisionMask.OnGround | CollisionMask.Overground;
         }
 
         internal void Toggle() =>
@@ -107,7 +105,12 @@ namespace ConditionalMedians2
             var view = medians.Describe(node);
             View = view;
             Draw(buffer, node, view);
-            if (applyAction.WasPressedThisFrame() && CanToggle(view.State)) medians.RequestToggle(node);
+            if (applyAction.WasPressedThisFrame())
+            {
+                if (CanToggle(view.State) && !MedianDiagnostics.Inspect) medians.RequestToggle(node);
+                else medians.DiagnoseLayout(node, $"tool selection: {view.State}" +
+                    (view.Detail != null ? $" ({view.Detail})" : ""));
+            }
             return default;
         }
 

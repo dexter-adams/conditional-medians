@@ -60,7 +60,8 @@ namespace ConditionalMedians2
                     Mod.Log.Info($"Median render layout uses shape rails for another piece {piece.m_Piece.Index}.");
                     return false;
                 }
-                if (!NativeSections.IsDivider(piece)) continue;
+                if (!NativeSections.IsPhysicalDivider(piece) ||
+                    ((piece.m_SectionFlags & NetSectionFlags.Median) == 0 && piece.m_Piece != divider)) continue;
                 if (index != -1 || piece.m_Piece != divider ||
                     (piece.m_SectionFlags & (NetSectionFlags.FlipMesh | NetSectionFlags.HalfLength)) != 0)
                 {
@@ -289,9 +290,15 @@ namespace ConditionalMedians2
                     !entities.HasBuffer<NetCompositionPiece>(source.Source)) continue;
                 Entity template = entities.CreateEntity(typeof(NetCompositionData), typeof(NetCompositionPiece),
                     typeof(NetCompositionMeshRef), typeof(Created));
-                entities.SetComponentData(template, entities.GetComponentData<NetCompositionData>(variant.Composition));
                 var pieces = entities.GetBuffer<NetCompositionPiece>(template);
                 pieces.CopyFrom(entities.GetBuffer<NetCompositionPiece>(source.Source, true));
+                // A copy of a mesh the game built with a piece on the wrong half
+                // (NodeMeshSides) is repaired like that mesh itself, and a copy
+                // of a mesh built around a divider beside the road's middle
+                // keeps that middle.
+                var built = Built(variant.Composition, source.Source);
+                if (MedianDiagnostics.Seams) NodeMeshSideSystem.Correct(pieces, ref built);
+                entities.SetComponentData(template, built);
                 int section = pieces.Length;
                 foreach (var lane in variant.Lanes)
                 {
@@ -314,15 +321,27 @@ namespace ConditionalMedians2
                 // render mesh, materials, batch groups and LOD lifecycle.
                 Entity template = entities.CreateEntity(typeof(NetCompositionData), typeof(NetCompositionPiece),
                     typeof(NetCompositionMeshRef), typeof(Created));
-                entities.SetComponentData(template, entities.GetComponentData<NetCompositionData>(variant.Layout.Composition));
                 var pieces = entities.GetBuffer<NetCompositionPiece>(template);
                 pieces.CopyFrom(entities.GetBuffer<NetCompositionPiece>(source, true));
+                var built = Built(variant.Layout.Composition, source);
+                if (MedianDiagnostics.Seams) NodeMeshSideSystem.Correct(pieces, ref built);
+                entities.SetComponentData(template, built);
                 var median = pieces[variant.Layout.PieceIndex];
                 median.m_PieceFlags |= NetPieceFlags.PreserveShape;
                 median.m_SectionFlags |= NetSectionFlags.HalfLength;
                 pieces[variant.Layout.PieceIndex] = median;
                 variant.Template = template;
             }
+        }
+
+        // What the mesh factory reads from a template made of a mesh: the
+        // composition's own data, with the middle that mesh was built around.
+        private NetCompositionData Built(Entity composition, Entity mesh)
+        {
+            var data = entities.GetComponentData<NetCompositionData>(composition);
+            if (entities.TryGetComponent<NetCompositionMeshData>(mesh, out var meshData))
+                data.m_MiddleOffset = meshData.m_MiddleOffset;
+            return data;
         }
 
         internal void Collect()
@@ -367,6 +386,7 @@ namespace ConditionalMedians2
                         $"rotate {current.m_Rotate} before mesh {mesh.Index}");
             }
             entities.SetComponentData(composition, new NetCompositionMeshRef { m_Mesh = mesh });
+            NodeMeshSideSystem.Touch();
         }
 
         // The game's own mesh references of compositions that draw a mesh of this mod.
@@ -380,7 +400,10 @@ namespace ConditionalMedians2
         {
             if (originals.TryGetValue(composition, out var original) && entities.Exists(original.m_Mesh) &&
                 !entities.GetComponentData<NetCompositionMeshRef>(composition).Equals(original))
+            {
                 entities.SetComponentData(composition, original);
+                NodeMeshSideSystem.Touch();
+            }
         }
 
         // A junction whose divider cannot be drawn on its own rails. Its two

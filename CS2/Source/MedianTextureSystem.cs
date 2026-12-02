@@ -20,6 +20,16 @@ namespace ConditionalMedians2
         internal Entity DedicatedMesh;
         internal float4x4 LeftRail;
         internal float4x4 RightRail;
+        // Sync markers of this junction half alone, where they cannot be the
+        // composition's own: a divider beside the road's middle is drawn in
+        // halves that meet at the divider, and its markers are measured from
+        // there, while the game lays the junction with the composition's.
+        internal bool OwnSync;
+        internal float4 SyncLeft;
+        internal float4 SyncRight;
+        // The half draws natively and has no texture mapping: only the sync
+        // markers above are written.
+        internal bool MarkersOnly;
     }
 
     internal struct MedianEndTextureHalf : IComponentData
@@ -197,6 +207,7 @@ namespace ConditionalMedians2
                 StripStarts = GetComponentLookup<MedianStrip>(true),
                 StripEnds = GetComponentLookup<MedianEndStrip>(true),
                 MeshRefs = GetComponentLookup<NetCompositionMeshRef>(true),
+                Lods = GetBufferLookup<LodMesh>(true),
                 KnownMeshes = knownMeshes,
                 Compositions = GetComponentLookup<Game.Net.Composition>(true),
                 Foreign = foreign
@@ -282,6 +293,7 @@ namespace ConditionalMedians2
             [ReadOnly] public ComponentLookup<MedianStrip> StripStarts;
             [ReadOnly] public ComponentLookup<MedianEndStrip> StripEnds;
             [ReadOnly] public ComponentLookup<NetCompositionMeshRef> MeshRefs;
+            [ReadOnly] public BufferLookup<LodMesh> Lods;
             [ReadOnly] public NativeList<Entity> KnownMeshes;
             [ReadOnly] public ComponentLookup<Game.Net.Composition> Compositions;
             public NativeList<ForeignEnd> Foreign;
@@ -339,20 +351,52 @@ namespace ConditionalMedians2
                 if (group.m_MeshType == MeshType.Net && mapping.DedicatedMesh != Entity.Null &&
                     group.m_Mesh != meshRef.m_Mesh && Current(edge, starts, mapping.Composition) && !IsKnown(group.m_Mesh))
                     Foreign.Add(new ForeignEnd { Junction = mapping.Junction, Edge = edge, Starts = starts, Divider = true });
-                if (group.m_Mesh != meshRef.m_Mesh || group.m_MeshType != MeshType.Net) return;
-
-                if (mapping.DedicatedMesh == group.m_Mesh)
+                if (group.m_MeshType != MeshType.Net) return;
+                // The half's own sync markers go with every mesh that draws
+                // it, its simpler ones for the distance included: they are
+                // built around the same middle as the mesh they stand in for.
+                if (mapping.OwnSync && (group.m_Mesh == meshRef.m_Mesh || IsLod(meshRef.m_Mesh, group.m_Mesh, 0)))
                 {
-                    WriteRail(mesh, group, NetProperty.CompositionMatrix6, mapping.LeftRail);
-                    WriteRail(mesh, group, NetProperty.CompositionMatrix7, mapping.RightRail);
+                    WriteSync(mesh, group, NetProperty.CompositionSync0, mapping.SyncLeft);
+                    WriteSync(mesh, group, NetProperty.CompositionSync2, mapping.SyncRight);
                 }
-                // Preserve the existing junction pavement mapping on its own
-                // rails. The independent median uses only matrices 6 and 7.
-                Write(mesh, group, NetProperty.CompositionMatrix4, mapping.Station);
-                WriteInner(mesh, group, NetProperty.CompositionMatrix0, NetProperty.CompositionMatrix2,
-                    mapping.Station, mapping.Fractions.xz);
-                WriteInner(mesh, group, NetProperty.CompositionMatrix3, NetProperty.CompositionMatrix1,
-                    mapping.Station, mapping.Fractions.yw);
+                if (group.m_Mesh != meshRef.m_Mesh) return;
+
+                if (!mapping.MarkersOnly)
+                {
+                    if (mapping.DedicatedMesh == group.m_Mesh)
+                    {
+                        WriteRail(mesh, group, NetProperty.CompositionMatrix6, mapping.LeftRail);
+                        WriteRail(mesh, group, NetProperty.CompositionMatrix7, mapping.RightRail);
+                    }
+                    // Preserve the existing junction pavement mapping on its own
+                    // rails. The independent median uses only matrices 6 and 7.
+                    Write(mesh, group, NetProperty.CompositionMatrix4, mapping.Station);
+                    WriteInner(mesh, group, NetProperty.CompositionMatrix0, NetProperty.CompositionMatrix2,
+                        mapping.Station, mapping.Fractions.xz);
+                    WriteInner(mesh, group, NetProperty.CompositionMatrix3, NetProperty.CompositionMatrix1,
+                        mapping.Station, mapping.Fractions.yw);
+                }
+            }
+
+            // Whether a mesh is one of the simpler meshes drawn in place of another at a distance.
+            private bool IsLod(Entity mesh, Entity candidate, int depth)
+            {
+                if (!Lods.TryGetBuffer(mesh, out var lods)) return false;
+                for (int i = 0; i < lods.Length; i++)
+                {
+                    if (lods[i].m_LodMesh == candidate) return true;
+                    if (depth < 3 && IsLod(lods[i].m_LodMesh, candidate, depth + 1)) return true;
+                }
+                return false;
+            }
+
+            private void WriteSync(MeshBatch mesh, GroupData group, NetProperty property, float4 markers)
+            {
+                if (!group.GetPropertyIndex((int)property, out int index)) return;
+                if (Instances.GetPropertyValue(out float4 current, mesh.m_GroupIndex, index, mesh.m_InstanceIndex) &&
+                    math.all(current == markers)) return;
+                Instances.SetPropertyValue(markers, mesh.m_GroupIndex, index, mesh.m_InstanceIndex);
             }
 
             private bool IsStripMesh(Entity mesh)

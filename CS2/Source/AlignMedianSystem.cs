@@ -293,7 +293,7 @@ namespace ConditionalMedians2
             float width = first.HalfWidth;
             if (math.abs(width - second.HalfWidth) > MedianRibbon.JoinTolerance * 0.5f)
             {
-                reason = "the approaches have different native curb widths";
+                reason = $"the approaches have different native curb widths ({2f * width:F2} m and {2f * second.HalfWidth:F2} m)";
                 return false;
             }
             var center = MedianRibbon.FitCenter(first.Mouth, second.Mouth, guide);
@@ -326,6 +326,12 @@ namespace ConditionalMedians2
                 !aRight.Joins(bRight, first.Mouth.Right, second.Mouth.Right, startDirection, endDirection))
             {
                 reason = "the fitted curb does not meet the native join or its tangent";
+                if (MedianDiagnostics.Enabled)
+                    Mod.Log.Info($"DIAG join junction {node.Index}: left curb " +
+                        $"{aLeft.JoinReport(bLeft, first.Mouth.Left, second.Mouth.Left, startDirection, endDirection)}; right curb " +
+                        $"{aRight.JoinReport(bRight, first.Mouth.Right, second.Mouth.Right, startDirection, endDirection)}; " +
+                        $"dividers beside the middle {first.Beside}/{second.Beside}, offsets " +
+                        $"{MedianDiagnostics.N(first.DividerOffset)}/{MedianDiagnostics.N(second.DividerOffset)}");
                 return false;
             }
             if (!CheckNativeFit(ribbon, aLeft, aRight, bLeft, bRight, out reason)) return false;
@@ -336,6 +342,12 @@ namespace ConditionalMedians2
             // the divider's skirt toward the center of the junction.
             float aScale = MarkerScaleFor(first, aLeft, aRight);
             float bScale = MarkerScaleFor(second, bRight, bLeft);
+            CurbMarkers(first.NodeData, aOffsets * aScale, out var aSyncLeft, out var aSyncRight);
+            CurbMarkers(second.NodeData, bOffsets * bScale, out var bSyncLeft, out var bSyncRight);
+            first.SyncLeft = aSyncLeft;
+            first.SyncRight = aSyncRight;
+            second.SyncLeft = bSyncLeft;
+            second.SyncRight = bSyncRight;
 
             // A divider on its own rails leaves no pavement under its skirt, and
             // its straight segments start at other stations than the pavement's.
@@ -351,8 +363,11 @@ namespace ConditionalMedians2
             var bLeftRail = bLeft.Tucked(ribbon, true, true, tuck);
             var bRightRail = bRight.Tucked(ribbon, true, false, tuck);
 
-            SetCurbMarkers(first.NodeComposition, first.NodeData, aOffsets * aScale, out var aSyncLeft, out var aSyncRight);
-            SetCurbMarkers(second.NodeComposition, second.NodeData, bOffsets * bScale, out var bSyncLeft, out var bSyncRight);
+            // A divider beside the road's middle keeps its markers with its own
+            // junction half (MedianTextureHalf): the composition's stay as the
+            // game lays the junction with them.
+            if (!first.Beside) StoreCurbMarkers(first.NodeComposition, aSyncLeft, aSyncRight);
+            if (!second.Beside) StoreCurbMarkers(second.NodeComposition, bSyncLeft, bSyncRight);
             var aStreet = a;
             var bStreet = b;
             ApplyFits(ref a, ref aStreet, aLeftRail, aRightRail, aScale, aSyncLeft, aSyncRight);
@@ -399,8 +414,10 @@ namespace ConditionalMedians2
                 // native, so no other junction gives them a dedicated mesh
                 // without rails here. A new composition is decided on once it
                 // has its mesh.
-                MedianTextureSystem.Clear(EntityManager, first.Edge, node);
-                MedianTextureSystem.Clear(EntityManager, second.Edge, node);
+                // A half whose divider lies beside the road's middle still needs
+                // its own sync markers, which only its mapping carries.
+                SetMarkersOnly(node, first);
+                SetMarkersOnly(node, second);
                 if (!renderMesh.Ready(first.NodeComposition) || !renderMesh.Ready(second.NodeComposition))
                     medians.WaitForMedianRenderMesh(node, first.NodeComposition, second.NodeComposition);
                 else
@@ -417,11 +434,13 @@ namespace ConditionalMedians2
             stations = new float2(near.x, far.x);
             var nearMapping = new MedianTextureHalf
             {
-                Junction = node, Composition = first.NodeComposition, Station = near, Fractions = firstOffsets
+                Junction = node, Composition = first.NodeComposition, Station = near, Fractions = firstOffsets,
+                OwnSync = first.Beside, SyncLeft = first.SyncLeft, SyncRight = first.SyncRight
             };
             var farMapping = new MedianTextureHalf
             {
-                Junction = node, Composition = second.NodeComposition, Station = far, Fractions = secondOffsets
+                Junction = node, Composition = second.NodeComposition, Station = far, Fractions = secondOffsets,
+                OwnSync = second.Beside, SyncLeft = second.SyncLeft, SyncRight = second.SyncRight
             };
             var nearRails = new MedianRenderRails(ribbon, false);
             var farRails = new MedianRenderRails(ribbon, true);
@@ -617,6 +636,22 @@ namespace ConditionalMedians2
             return true;
         }
 
+        // A half that draws natively, without a texture mapping: no mapping at
+        // all, or one that carries only the half's own sync markers.
+        private void SetMarkersOnly(Entity node, Approach approach)
+        {
+            if (!approach.Beside)
+            {
+                MedianTextureSystem.Clear(EntityManager, approach.Edge, node);
+                return;
+            }
+            SetTexture(approach, new MedianTextureHalf
+            {
+                Junction = node, Composition = approach.NodeComposition, MarkersOnly = true,
+                OwnSync = true, SyncLeft = approach.SyncLeft, SyncRight = approach.SyncRight
+            });
+        }
+
         private void SetTexture(Approach approach, MedianTextureHalf mapping)
         {
             if (approach.Starts)
@@ -688,7 +723,7 @@ namespace ConditionalMedians2
             if (!EntityManager.TryGetComponent<NetCompositionData>(nodeComposition, out var data)) return false;
             foreach (var piece in EntityManager.GetBuffer<NetCompositionPiece>(composition.m_Edge, true))
             {
-                if (!NativeSections.IsDivider(piece)) continue;
+                if (!medians.IsDivider(piece)) continue;
                 bool meshReady = curbWidths.TryGetValue(piece.m_Piece, out float halfWidth);
                 if (!meshReady && EntityManager.HasBuffer<MeshVertex>(piece.m_Piece))
                 {
@@ -700,12 +735,53 @@ namespace ConditionalMedians2
                 float pieceHalfWidth = piece.m_Size.x * 0.5f;
                 if (!meshReady) halfWidth = pieceHalfWidth;
                 float offset = piece.m_Offset.x * (starts ? -1f : 1f);
-                float2 nodeWidths = data.m_Width * 0.5f + new float2(data.m_MiddleOffset, -data.m_MiddleOffset);
-                if (halfWidth <= 0f || halfWidth >= math.cmin(nodeWidths) ||
-                    math.abs(offset - data.m_MiddleOffset) > 0.1f) return false;
+                // A divider beside the road's middle (a Road Builder road with
+                // unequal sides): the game lays the junction's two halves on
+                // the road's middle, some meters from the divider. The fit
+                // reads this approach as if its middle were the divider's
+                // center line, where the fitted halves meet.
+                bool beside = math.abs(offset - data.m_MiddleOffset) > 0.1f;
+                float2 nodeWidths = data.m_Width * 0.5f + new float2(offset, -offset);
+                if (halfWidth <= 0f || halfWidth >= math.cmin(nodeWidths)) return false;
                 var left = starts ? MathUtils.Invert(native.m_Start.m_Right) : native.m_End.m_Left;
                 var right = starts ? MathUtils.Invert(native.m_Start.m_Left) : native.m_End.m_Right;
                 float fraction = 0.5f + offset / edgeData.m_Width;
+                if (beside)
+                {
+                    // The closed composition's markers, without the divider's
+                    // (PlainMarkers). The game lays the junction with them, so
+                    // it is laid once more after they change.
+                    if ((data.m_Flags.m_General & NativeSections.Closed) != 0 &&
+                        PlainMarkers(nodeComposition, data, out var plainLeft, out var plainRight))
+                    {
+                        data.m_SyncVertexOffsetsLeft = plainLeft;
+                        data.m_SyncVertexOffsetsRight = plainRight;
+                        EntityManager.SetComponentData(nodeComposition, data);
+                        medians.RefreshJunction(node);
+                        Mod.Log.Info($"Junction composition {nodeComposition.Index}: its divider lies beside the road's middle; " +
+                            $"sync markers left {MedianDiagnostics.V(plainLeft)} right {MedianDiagnostics.V(plainRight)} without the divider's.");
+                    }
+                    // Each marker keeps its place across the road, measured in
+                    // the two halves that meet at the divider.
+                    float2 own = data.m_Width * 0.5f + new float2(data.m_MiddleOffset, -data.m_MiddleOffset);
+                    float4 leftAt = (data.m_SyncVertexOffsetsLeft - 1f) * own.x + data.m_MiddleOffset;
+                    float4 rightAt = data.m_SyncVertexOffsetsRight * own.y + data.m_MiddleOffset;
+                    data.m_SyncVertexOffsetsLeft = math.saturate(1f + (leftAt - offset) / nodeWidths.x);
+                    data.m_SyncVertexOffsetsRight = math.saturate((rightAt - offset) / nodeWidths.y);
+                    data.m_MiddleOffset = offset;
+                    // The fit takes each inner rail's start as the middle of the
+                    // road at its mouth. Here that is the divider's center.
+                    float3 center = math.lerp(left.d, right.d, fraction);
+                    geometry.m_Left.m_Right.a = center;
+                    geometry.m_Right.m_Left.a = center;
+                    // The closed junction must draw the mesh built around the
+                    // divider before its halves are laid there.
+                    if ((data.m_Flags.m_General & NativeSections.Closed) != 0 &&
+                        !(EntityManager.TryGetComponent<NetCompositionMeshRef>(nodeComposition, out var drawn) &&
+                          EntityManager.TryGetComponent<NetCompositionMeshData>(drawn.m_Mesh, out var drawnData) &&
+                          math.abs(drawnData.m_MiddleOffset - offset) <= 0.1f))
+                        meshReady = false;
+                }
                 float fractionWidth = halfWidth / edgeData.m_Width;
                 float3 tangent = math.lerp(MathUtils.EndTangent(left), MathUtils.EndTangent(right), fraction);
                 float3 leftCurb = math.lerp(left.d, right.d, fraction - fractionWidth);
@@ -726,6 +802,7 @@ namespace ConditionalMedians2
                     MeshReady = meshReady,
                     EdgeComposition = composition.m_Edge,
                     DividerOffset = offset,
+                    Beside = beside,
                     PieceHalfWidth = pieceHalfWidth,
                     Mouth = far ? new MedianMouth(rightCurb, leftCurb, -tangent) : new MedianMouth(leftCurb, rightCurb, tangent)
                 };
@@ -831,8 +908,7 @@ namespace ConditionalMedians2
         private static float MarkerScaleFor(Approach approach, NativeCurbFit left, NativeCurbFit right) =>
             math.max(left.SeamFraction, right.SeamFraction) * approach.MarkerScale < 0.98f ? approach.MarkerScale : 1f;
 
-        private void SetCurbMarkers(Entity composition, NetCompositionData data, float2 fractions,
-            out float4 left, out float4 right)
+        private static void CurbMarkers(NetCompositionData data, float2 fractions, out float4 left, out float4 right)
         {
             // The game treats markers closer than this as one marker.
             const float snap = 0.00001f;
@@ -842,10 +918,63 @@ namespace ConditionalMedians2
             right = math.select(data.m_SyncVertexOffsetsRight, rightMarker, data.m_SyncVertexOffsetsRight < rightMarker + snap);
             left.w = leftMarker;
             right.x = rightMarker;
-            if (math.all(left == data.m_SyncVertexOffsetsLeft) && math.all(right == data.m_SyncVertexOffsetsRight)) return;
-            data.m_SyncVertexOffsetsLeft = left;
-            data.m_SyncVertexOffsetsRight = right;
-            EntityManager.SetComponentData(composition, data);
+        }
+
+        // Only the markers are written: the composition keeps the rest.
+        private void StoreCurbMarkers(Entity composition, float4 left, float4 right)
+        {
+            var stored = EntityManager.GetComponentData<NetCompositionData>(composition);
+            if (math.all(left == stored.m_SyncVertexOffsetsLeft) && math.all(right == stored.m_SyncVertexOffsetsRight)) return;
+            stored.m_SyncVertexOffsetsLeft = left;
+            stored.m_SyncVertexOffsetsRight = right;
+            EntityManager.SetComponentData(composition, stored);
+        }
+
+        // The sync markers the game would give a closed junction composition if
+        // its divider were not there. The game takes a piece's markers for the
+        // side its section names. A divider beside the road's middle is named
+        // for a side, so its center line takes two of that side's markers, and
+        // the game then pairs them with the outer markers of the road across
+        // the junction: the pavement between them is pulled into a wedge.
+        // Without the divider's, each side keeps the markers of its outer
+        // edge, as at an open junction. Returns false if nothing changes.
+        private bool PlainMarkers(Entity composition, NetCompositionData data, out float4 left, out float4 right)
+        {
+            left = new float4(0f, 0f, 0f, 1f);
+            right = new float4(0f, 1f, 1f, 1f);
+            float2 widths = data.m_Width * 0.5f + new float2(data.m_MiddleOffset, -data.m_MiddleOffset);
+            foreach (var piece in EntityManager.GetBuffer<NetCompositionPiece>(composition, true))
+            {
+                if ((piece.m_SectionFlags & (NetSectionFlags.Underground | NetSectionFlags.Overhead)) != 0) continue;
+                // A real median's markers are the game's own: leave such a composition alone.
+                if ((piece.m_SectionFlags & NetSectionFlags.Median) != 0) return false;
+                if (NativeSections.IsPhysicalDivider(piece) ||
+                    !EntityManager.TryGetComponent<NetVertexMatchData>(piece.m_Piece, out var match) ||
+                    math.isnan(match.m_Offsets.x)) continue;
+                bool invert = (piece.m_SectionFlags & NetSectionFlags.Invert) != 0;
+                bool rightSide = (piece.m_SectionFlags & NetSectionFlags.Right) != 0;
+                for (int i = 0; i < 3; i++)
+                {
+                    float offset = match.m_Offsets[i];
+                    if (math.isnan(offset)) break;
+                    float across = (invert ? -offset : offset) + piece.m_Offset.x;
+                    if (rightSide)
+                    {
+                        float marker = (across - data.m_MiddleOffset) / widths.y;
+                        if (right.z != 1f) right.w = marker;
+                        else if (right.y != 1f) right.z = marker;
+                        else right.y = marker;
+                    }
+                    else
+                    {
+                        float marker = (across - data.m_MiddleOffset) / widths.x + 1f;
+                        if (left.y != 0f) left.x = marker;
+                        else if (left.z != 0f) left.y = marker;
+                        else left.z = marker;
+                    }
+                }
+            }
+            return math.any(left != data.m_SyncVertexOffsetsLeft) || math.any(right != data.m_SyncVertexOffsetsRight);
         }
 
         private void ReportMarkers(Entity node, float2 range, float tuck,
@@ -976,6 +1105,12 @@ namespace ConditionalMedians2
         // by the side street's junction mesh on that mesh's shape rails.
         private void MapStrip(StripContext context, Entity edge, bool starts, ref EdgeNodeGeometry street)
         {
+            if (((context.First.NodeData.m_Flags.m_General | context.Second.NodeData.m_Flags.m_General) &
+                 CompositionFlags.General.Elevated) != 0)
+            {
+                StripOff(context.Node, edge, starts, "the through road uses an elevated deck");
+                return;
+            }
             Entity node = context.Node;
             var ribbon = context.Ribbon;
             blockedStrips.Remove((edge, starts));
@@ -1015,7 +1150,7 @@ namespace ConditionalMedians2
             // through it.
             if (EntityManager.HasBuffer<NetCompositionPiece>(composition))
                 foreach (var piece in EntityManager.GetBuffer<NetCompositionPiece>(composition, true))
-                    if (NativeSections.IsDivider(piece))
+                    if (medians.IsDivider(piece))
                     {
                         StripOff(node, edge, starts, "the side street's own median reaches into the junction");
                         return;
@@ -1382,6 +1517,13 @@ namespace ConditionalMedians2
             internal Entity EdgeComposition;
             internal float DividerOffset;
             internal float PieceHalfWidth;
+            // The divider lies beside the road's middle: NodeData then carries
+            // the divider's center line as its middle, and the sync markers
+            // measured from there.
+            internal bool Beside;
+            // The markers of this junction half, with the divider's curbs.
+            internal float4 SyncLeft;
+            internal float4 SyncRight;
             internal bool Closed => (NodeData.m_Flags.m_General & NativeSections.Closed) != 0;
         }
 

@@ -19,6 +19,12 @@ namespace ConditionalMedians2
     //   native=1234     draws the divider of the closed junction with that
     //                   entity index with the game's native deformation
     //   streets=native  gives side streets the game's own junction meshes back
+    //   inspect=on      a click with the median tool only records the junction
+    //                   under the cursor, and never closes or reopens it
+    //   seams=off       draws junction meshes as the game built them, without
+    //                   the repair of pieces built on the wrong half (NodeMeshSides)
+    //   bend=20         the largest bend, in degrees, at which a divided road
+    //                   still counts as running straight through a junction
     internal static class MedianDiagnostics
     {
         private static readonly string Path = System.IO.Path.Combine(
@@ -35,6 +41,10 @@ namespace ConditionalMedians2
         internal static float StripLift { get; private set; } = float.NaN;
         internal static int NativeJunction { get; private set; } = -1;
         internal static bool StreetsNative { get; private set; }
+        internal static bool Inspect { get; private set; }
+        internal static bool Seams { get; private set; } = true;
+        // NaN while the file names no limit: the mod's own limit applies.
+        internal static float BendDegrees { get; private set; } = float.NaN;
 
         internal const float DefaultClearance = 0.012f;
 
@@ -62,8 +72,8 @@ namespace ConditionalMedians2
                 return false;
             }
             if (exists == Enabled && written == stamp) return false;
-            bool strip = true, reverse = false, settle = true, streets = false;
-            float clearance = DefaultClearance, lift = float.NaN;
+            bool strip = true, reverse = false, settle = true, streets = false, inspect = false, seams = true;
+            float clearance = DefaultClearance, lift = float.NaN, bend = float.NaN;
             int native = -1;
             if (exists)
             {
@@ -81,6 +91,9 @@ namespace ConditionalMedians2
                         else if (name == "reverse") reverse = on;
                         else if (name == "settle") settle = on;
                         else if (name == "streets") streets = value == "native";
+                        else if (name == "inspect") inspect = on;
+                        else if (name == "seams") seams = value != "off" && value != "0" && value != "false";
+                        else if (name == "bend" && number) bend = math.clamp(amount, 0f, 60f);
                         else if (name == "clearance" && number) clearance = math.clamp(amount, 0f, 0.2f);
                         else if (name == "lift" && number) lift = math.clamp(amount, -0.2f, 0.5f);
                         else if (name == "native" && int.TryParse(value, NumberStyles.Integer, Plain, out int index))
@@ -103,6 +116,9 @@ namespace ConditionalMedians2
             StripLift = lift;
             NativeJunction = native;
             StreetsNative = streets;
+            Inspect = inspect;
+            Seams = seams;
+            BendDegrees = bend;
             return true;
         }
 

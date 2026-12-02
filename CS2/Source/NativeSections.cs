@@ -21,25 +21,47 @@ namespace ConditionalMedians2
             CompositionFlags.General.Node | CompositionFlags.General.Intersection |
             CompositionFlags.General.DeadEnd | CompositionFlags.General.Crosswalk |
             CompositionFlags.General.MedianBreak | CompositionFlags.General.LevelCrossing;
-        private const NetSectionFlags PhysicalMedian = NetSectionFlags.Median |
+        private const NetSectionFlags NonSurface =
             NetSectionFlags.Underground | NetSectionFlags.Overhead | NetSectionFlags.Hidden;
         private const NetPieceFlags Divider = NetPieceFlags.BlockTraffic | NetPieceFlags.Surface | NetPieceFlags.HasMesh;
         private const NetPieceFlags BlockerMask = Divider | NetPieceFlags.PreserveShape |
             NetPieceFlags.HasRoadLanes | NetPieceFlags.HasBicycleLanes;
 
         private readonly EntityManager manager;
+        private readonly PrefabSystem prefabs;
         private readonly Dictionary<Entity, PreparedRoad> prepared = new Dictionary<Entity, PreparedRoad>();
         // Road types with no median section the mod can close, which Prepare
         // leaves as they are. Remembered so side streets cost one lookup a frame.
         private readonly HashSet<Entity> undivided = new HashSet<Entity>();
 
-        internal NativeSections(EntityManager manager) { this.manager = manager; }
-
-        internal static bool IsDivider(NetCompositionPiece piece)
+        internal NativeSections(EntityManager manager, PrefabSystem prefabs)
         {
-            return (piece.m_SectionFlags & PhysicalMedian) == NetSectionFlags.Median &&
-                (piece.m_PieceFlags & BlockerMask) == Divider && piece.m_Size.x > 0.1f;
+            this.manager = manager;
+            this.prefabs = prefabs;
         }
+
+        // A road type's name, for the diagnostics.
+        internal string Name(Entity prefab) =>
+            prefabs.TryGetPrefab<PrefabBase>(prefab, out var known) ? known.name : "?";
+
+        internal static bool IsPhysicalDivider(NetCompositionPiece piece) =>
+            (piece.m_SectionFlags & NonSurface) == 0 &&
+            (piece.m_PieceFlags & BlockerMask) == Divider && piece.m_Size.x > 0.1f;
+
+        internal bool IsDivider(NetCompositionPiece piece) =>
+            IsPhysicalDivider(piece) && ((piece.m_SectionFlags & NetSectionFlags.Median) != 0 ||
+                (prefabs.TryGetPrefab<NetPiecePrefab>(piece.m_Piece, out var prefab) &&
+                 (prefab.name == "RB Median Piece 5" || prefab.name == "RB Median Piece 5 - Grass")));
+
+        // The Road Builder divider can be off-center, with a travel lane tagged
+        // as Median. Recognize the divider even in the original compositions.
+        private bool IsDividerSection(NetGeometrySection section) =>
+            (section.m_Flags & NonSurface) == 0 && ((section.m_Flags & NetSectionFlags.Median) != 0 ||
+                IsRoadBuilderDividerSection(section));
+
+        private bool IsRoadBuilderDividerSection(NetGeometrySection section) =>
+            prefabs.TryGetPrefab<NetSectionPrefab>(section.m_Section, out var prefab) &&
+            prefab.name == "RB Median 5";
 
         // A raised piece on the road that stops traffic, closable or not: the
         // median of a road the mod can close, but also each of two medians
@@ -60,7 +82,7 @@ namespace ConditionalMedians2
                 if (!IsDivider(piece)) continue;
                 foreach (var section in road)
                 {
-                    if ((section.m_Flags & PhysicalMedian) != NetSectionFlags.Median ||
+                    if (!IsDividerSection(section) ||
                         (section.m_CompositionAll.m_General & Closed) != 0 ||
                         !manager.HasBuffer<NetSectionPiece>(section.m_Section)) continue;
                     foreach (var candidate in manager.GetBuffer<NetSectionPiece>(section.m_Section, true))
@@ -84,7 +106,7 @@ namespace ConditionalMedians2
             if (undivided.Contains(prefab) || !manager.HasBuffer<NetGeometrySection>(prefab)) return false;
             foreach (var section in manager.GetBuffer<NetGeometrySection>(prefab, true))
             {
-                if ((section.m_Flags & PhysicalMedian) != NetSectionFlags.Median ||
+                if (!IsDividerSection(section) ||
                     !manager.HasBuffer<NetSectionPiece>(section.m_Section)) continue;
                 foreach (var piece in manager.GetBuffer<NetSectionPiece>(section.m_Section, true))
                     if (IsDividerRule(piece)) return true;
@@ -101,10 +123,35 @@ namespace ConditionalMedians2
             var result = new List<NetGeometrySection>(original.Length + 4);
             try
             {
+                bool hasOffsetDivider = false;
+                foreach (var section in original)
+                    if ((section.m_Flags & (NonSurface | NetSectionFlags.Median)) == 0 &&
+                        IsRoadBuilderDividerSection(section))
+                    {
+                        hasOffsetDivider = true;
+                        break;
+                    }
                 for (int index = 0; index < original.Length; index++)
                 {
                     var section = original[index];
-                    if ((section.m_Flags & PhysicalMedian) != NetSectionFlags.Median ||
+                    if (hasOffsetDivider && (section.m_Flags & (NonSurface | NetSectionFlags.Median)) == NetSectionFlags.Median &&
+                        prefabs.TryGetPrefab<NetSectionPrefab>(section.m_Section, out var sectionPrefab) &&
+                        sectionPrefab.name == "Highway Median 0" &&
+                        (section.m_CompositionAll.m_General & Closed) == 0)
+                    {
+                        // Road Builder added a second median at the list
+                        // midpoint. Its mesh would supply the closed node's
+                        // vertex matches at a different lateral position.
+                        var stemOnly = section;
+                        stemOnly.m_CompositionAll.m_General |= Closed;
+                        stemOnly.m_CompositionAll.m_Left |= Stem;
+                        stemOnly.m_CompositionAll.m_Right |= Stem;
+                        section.m_CompositionNone.m_General |= Closed;
+                        result.Add(section);
+                        result.Add(stemOnly);
+                        continue;
+                    }
+                    if (!IsDividerSection(section) ||
                         (section.m_CompositionAll.m_General & Closed) != 0 ||
                         !manager.HasBuffer<NetSectionPiece>(section.m_Section) ||
                         (manager.HasBuffer<NetSubSection>(section.m_Section) &&
@@ -161,6 +208,14 @@ namespace ConditionalMedians2
                     open.m_CompositionNone.m_General |= Closed;
                     var closed = section;
                     closed.m_Section = variant;
+                    // A Road Builder divider beside the road's middle keeps its
+                    // own side here. Naming it the median would move the closed
+                    // junction's middle to the divider, and the game lays a
+                    // junction's middle on the middle of its road: the whole
+                    // junction would shift sideways by the divider's offset.
+                    // The junction's drawn mesh is built around the divider
+                    // instead (NodeMeshSides), and the median's fit starts from
+                    // the divider (AlignMedianSystem.ReadRoad).
                     closed.m_CompositionAll.m_General |= Closed;
                     closed.m_CompositionNone.m_Left |= Stem;
                     closed.m_CompositionNone.m_Right |= Stem;

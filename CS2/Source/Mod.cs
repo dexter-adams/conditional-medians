@@ -35,6 +35,9 @@ namespace ConditionalMedians2
             // and before the composition, geometry and lane systems read it.
             updates.UpdateBefore<StemCompositionSystem, NetCompositionSystem>(SystemUpdatePhase.Modification4);
             updates.UpdateBefore<PrepareMedianRenderMeshSystem, NetCompositionMeshRefSystem>(SystemUpdatePhase.Modification4);
+            // Junction meshes the game built with a piece on the wrong half get a
+            // repaired copy from the same mesh factory.
+            updates.UpdateBefore<NodeMeshSideSystem, NetCompositionMeshRefSystem>(SystemUpdatePhase.Modification4);
             updates.UpdateAfter<AlignMedianSystem, LaneSystem>(SystemUpdatePhase.Modification4);
             updates.UpdateAfter<MedianTextureSystem, Game.Rendering.BatchDataSystem>(SystemUpdatePhase.Rendering);
             // Crossing connectors leave the route graph after the game sends its lane updates.
@@ -202,6 +205,8 @@ namespace ConditionalMedians2
         private EntityQuery oldPlacements;
         private EntityQuery cars;
         private NativeSections sections;
+
+        internal bool IsDivider(NetCompositionPiece piece) => sections.IsDivider(piece);
         private MedianLaneBlockSystem blocks;
         private Entity requested;
         private string status = "";
@@ -351,7 +356,7 @@ namespace ConditionalMedians2
         protected override void OnCreate()
         {
             base.OnCreate();
-            sections = new NativeSections(EntityManager);
+            sections = new NativeSections(EntityManager, World.GetOrCreateSystemManaged<PrefabSystem>());
             blocks = World.GetOrCreateSystemManaged<MedianLaneBlockSystem>();
             simulation = World.GetOrCreateSystemManaged<SimulationSystem>();
             placements = GetEntityQuery(ComponentType.ReadOnly<ClosedMedian>(), ComponentType.Exclude<Deleted>());
@@ -634,28 +639,41 @@ namespace ConditionalMedians2
                 var curve = EntityManager.GetComponentData<Curve>(edge).m_Bezier;
                 bool isStart = ends.m_Start == node;
                 float3 tangent = math.normalizesafe(isStart ? curve.b - curve.a : curve.c - curve.d);
+                float2 direction = math.normalizesafe(tangent.xz);
+                // A road's course can double back inside the junction: its end
+                // handle then points into the junction, against the road itself
+                // (a segment whose end was moved after it was built). Such a
+                // road is read by its mouth, where its pavement leaves the
+                // junction, as the median's fit reads every approach.
+                if (MedianLines.Outward(EntityManager, edge, node, out float2 mouth) && math.dot(direction, mouth) < 0f)
+                    direction = mouth;
                 // A road's own problem only refuses the junction once the road
                 // turns out to be one of the two through approaches: a divided
                 // side street at a T-junction keeps its median as it is, also
                 // where it leaves the junction as a bridge or into a tunnel.
-                var arm = new Arm { Edge = edge, Prefab = prefab, Direction = math.normalizesafe(tangent.xz) };
+                var arm = new Arm
+                {
+                    Edge = edge,
+                    Prefab = prefab,
+                    Direction = direction,
+                    Elevated = (flags & CompositionFlags.General.Elevated) != 0
+                };
                 if ((flags & CompositionFlags.General.MiddlePlatform) != 0)
                     arm.Problem = "The median holds a transit platform.";
                 else if ((flags & CompositionFlags.General.Tunnel) != 0)
                     arm.Problem = "Junctions in tunnels are not supported.";
-                else if ((flags & CompositionFlags.General.Elevated) != 0)
-                    arm.Problem = "Elevated junctions are not supported.";
                 else if (math.abs(tangent.y) > 0.08f || math.lengthsq(tangent.xz) < 0.9f)
                     arm.Problem = "The divided road is too steep at the junction (over about 8%).";
                 foreach (var piece in EntityManager.GetBuffer<NetCompositionPiece>(composition.m_Edge, true))
                 {
-                    if (!NativeSections.IsDivider(piece)) continue;
+                    if (!sections.IsDivider(piece)) continue;
                     if (arm.Width > 0)
                     {
                         arm.Problem = arm.Problem ?? "The road has more than one median.";
                         continue;
                     }
                     arm.Width = piece.m_Size.x;
+                    arm.Divider = piece.m_Piece;
                     arm.Offset = piece.m_Offset.x * (isStart ? 1 : -1);
                     var shape = EntityManager.GetComponentData<EdgeGeometry>(edge);
                     var left = isStart ? shape.m_Start.m_Left.a : shape.m_End.m_Left.d;
@@ -685,15 +703,28 @@ namespace ConditionalMedians2
                 return Refuse("More than one divided road meets here. A divided side street is supported only at a T-junction.");
             if (first.Problem != null) return Refuse(first.Problem);
             if (second.Problem != null) return Refuse(second.Problem);
-            if (first.Prefab != second.Prefab) return Refuse("The two divided roads are different road types.");
-            if (math.dot(first.Direction, second.Direction) > -0.98f)
-                return Refuse("The divided road bends at the junction (over about 11 degrees).");
+            if (first.Elevated != second.Elevated)
+                return Refuse("The two approaches use different deck types at this junction.");
+            // Two road types may draw their medians with different pieces: a
+            // segment with transit stops, or with a grass upgrade, swaps the
+            // divider for another piece of the same family. Medians of one
+            // width close like the two segments of one road do; the fit then
+            // checks that their curbs meet (AlignMedianSystem.TryAlign), and
+            // each half of the junction draws its own road's piece.
+            bool sameRoadType = first.Prefab == second.Prefab;
+            float bend = BendDegrees(first.Direction, second.Direction);
+            if (bend > BendLimit)
+                return Refuse($"The divided road bends {bend:F1} degrees at the junction (over about {BendLimit:F0} degrees).");
             // A road upgrade such as grass swaps the divider for another piece on
             // one segment at a time. A closure that already exists keeps blocking
             // traffic while its two dividers differ, and the renderer leaves the
             // junction surface as it is until they match again. A new closure
             // needs matching dividers.
-            bool matched = math.abs(first.Width - second.Width) <= 0.1f && math.abs(first.Offset + second.Offset) <= 0.2f;
+            // An added exit lane moves the prefab's center relative to its
+            // divider. On a transition, the fit uses the actual divider ends
+            // in world space and checks their clearance against the lanes.
+            bool matched = math.abs(first.Width - second.Width) <= 0.1f &&
+                (!sameRoadType || math.abs(first.Offset + second.Offset) <= 0.2f);
             if (!matched && placement.FirstRoad == Entity.Null)
                 return Refuse("The two sides have different medians. Give both segments the same median upgrade.");
             if (placement.FirstRoad != Entity.Null &&
@@ -715,6 +746,19 @@ namespace ConditionalMedians2
             };
             return true;
         }
+
+        // The largest bend at which the two approaches of a built median still
+        // count as one road running through the junction. The median's fit
+        // then checks the bent median itself against the lanes beside it.
+        private const float DefaultBendLimit = 11.5f;
+
+        private static float BendLimit =>
+            float.IsNaN(MedianDiagnostics.BendDegrees) ? DefaultBendLimit : MedianDiagnostics.BendDegrees;
+
+        // The angle by which a road turns at a junction, from the outward
+        // directions of its two approaches there.
+        private static float BendDegrees(float2 first, float2 second) =>
+            math.degrees(math.acos(math.clamp(-math.dot(first, second), -1f, 1f)));
 
         // The two of a T-junction's three divided roads that form its through
         // road: the closure's own pair when it has one, else the one pair that
@@ -1053,6 +1097,8 @@ namespace ConditionalMedians2
         {
             internal Entity Edge;
             internal Entity Prefab;
+            internal Entity Divider;
+            internal bool Elevated;
             internal float2 Direction;
             internal float Width;
             internal float Offset;
@@ -1217,10 +1263,16 @@ namespace ConditionalMedians2
 
         // Records what the game selected for each road at a junction whose
         // layout the mod cannot use, and how the road prefab defines its median.
-        private void DiagnoseLayout(Entity node, string context)
+        internal void DiagnoseLayout(Entity node, string context)
         {
             if (!MedianDiagnostics.Enabled || !EntityManager.HasBuffer<ConnectedEdge>(node)) return;
-            Mod.Log.Info($"DIAG layout junction {node.Index}: {context}");
+            string where = EntityManager.TryGetComponent<Game.Net.Node>(node, out var placed)
+                ? $" at {MedianDiagnostics.V(placed.m_Position)}" : "";
+            string nodeFlags = EntityManager.TryGetComponent<Upgraded>(node, out var nodeUpgrade)
+                ? Flags(nodeUpgrade.m_Flags) : "none";
+            Mod.Log.Info($"DIAG layout junction {node.Index}{where}: {context}; " +
+                $"{EntityManager.GetBuffer<ConnectedEdge>(node, true).Length} road(s), node upgraded {nodeFlags}, " +
+                $"closure {(EntityManager.HasComponent<ClosedMedian>(node) ? "recorded" : "none")}");
             using (var edges = EntityManager.GetBuffer<ConnectedEdge>(node, true).ToNativeArray(Allocator.Temp))
             foreach (var item in edges)
             {
@@ -1241,6 +1293,35 @@ namespace ConditionalMedians2
                 Mod.Log.Info($"DIAG layout edge {edge.Index}: prefab {prefab.Index} starts {starts} upgraded {upgraded} " +
                     $"canClose {sections.CanClose(prefab, composition.m_Edge)} roadData {EntityManager.HasComponent<RoadData>(prefab)} " +
                     $"updated {EntityManager.HasComponent<Updated>(edge)}");
+                // The road itself: its type by name, its course, and how far it
+                // turns away from each other road here.
+                if (EntityManager.TryGetComponent<Curve>(edge, out var course))
+                {
+                    var bezier = course.m_Bezier;
+                    float3 outward = math.normalizesafe(starts ? bezier.b - bezier.a : bezier.c - bezier.d);
+                    var text = new System.Text.StringBuilder();
+                    text.Append($"DIAG layout edge {edge.Index} road: type \"{sections.Name(prefab)}\" length {MedianDiagnostics.N(course.m_Length)} " +
+                        $"curve {MedianDiagnostics.B(bezier)} outward {MedianDiagnostics.V(outward)} rise {MedianDiagnostics.N(outward.y)}");
+                    if (MedianLines.Outward(EntityManager, edge, node, out float2 mouth))
+                        text.Append($" mouth outward {MedianDiagnostics.V(mouth)}" +
+                            (math.dot(math.normalizesafe(outward.xz), mouth) < 0f ? " (the course doubles back inside the junction)" : ""));
+                    foreach (var other in edges)
+                    {
+                        if (other.m_Edge == edge || !EntityManager.TryGetComponent<Curve>(other.m_Edge, out var otherCourse) ||
+                            !EntityManager.TryGetComponent<Edge>(other.m_Edge, out var otherEnds)) continue;
+                        var otherBezier = otherCourse.m_Bezier;
+                        float3 otherOutward = math.normalizesafe(otherEnds.m_Start == node
+                            ? otherBezier.b - otherBezier.a : otherBezier.c - otherBezier.d);
+                        text.Append($" | bends {BendDegrees(math.normalizesafe(outward.xz), math.normalizesafe(otherOutward.xz)):F2} " +
+                            $"degrees against road {other.m_Edge.Index}");
+                    }
+                    Mod.Log.Info(text.ToString());
+                }
+                foreach (var selected in new[] { composition.m_Edge, nodeComposition })
+                    if (EntityManager.TryGetComponent<NetCompositionData>(selected, out var selectedData))
+                        Mod.Log.Info($"DIAG layout edge {edge.Index} composition {selected.Index}: middle {MedianDiagnostics.N(selectedData.m_MiddleOffset)} " +
+                            $"width {MedianDiagnostics.N(selectedData.m_Width)} sync left {MedianDiagnostics.V(selectedData.m_SyncVertexOffsetsLeft)} " +
+                            $"right {MedianDiagnostics.V(selectedData.m_SyncVertexOffsetsRight)}");
                 // The junction shape the game holds now, which the mod's last fit wrote unless the game rebuilt it.
                 if (starts ? EntityManager.HasComponent<StartNodeGeometry>(edge) : EntityManager.HasComponent<EndNodeGeometry>(edge))
                 {
@@ -1268,7 +1349,7 @@ namespace ConditionalMedians2
             text.Append($"DIAG layout {label} {composition.Index}: flags {Flags(data.m_Flags)} width {MedianDiagnostics.N(data.m_Width)}");
             foreach (var piece in EntityManager.GetBuffer<NetCompositionPiece>(composition, true))
                 text.Append($" | piece {piece.m_Piece.Index} section {piece.m_SectionIndex} [{piece.m_SectionFlags}] [{piece.m_PieceFlags}] " +
-                    $"size{MedianDiagnostics.V(piece.m_Size)} offset{MedianDiagnostics.V(piece.m_Offset)} divider {NativeSections.IsDivider(piece)}");
+                    $"size{MedianDiagnostics.V(piece.m_Size)} offset{MedianDiagnostics.V(piece.m_Offset)} divider {sections.IsDivider(piece)}");
             Mod.Log.Info(text.ToString());
         }
 
@@ -1344,7 +1425,7 @@ namespace ConditionalMedians2
                 (EntityManager.GetComponentData<NetCompositionData>(data).m_Flags.m_General & NativeSections.Closed) == 0)
                 return false;
             foreach (var piece in EntityManager.GetBuffer<NetCompositionPiece>(data, true))
-                if (NativeSections.IsDivider(piece)) return true;
+                if (sections.IsDivider(piece)) return true;
             return false;
         }
 
