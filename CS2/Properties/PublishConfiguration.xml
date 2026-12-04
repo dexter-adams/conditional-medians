@@ -27,17 +27,17 @@ A newly closed median is drawn once the vehicles already in a crossing turn have
 
 **Supported**
 - Junctions where the two approaches of the divided road have built medians of the same width, on one road type or on two (a highway that gains a lane at an exit, or a segment with transit stops), including gently curved roads and the game's grass and tree upgrades (give both segments the same upgrade). Road Builder medians up to its widest, 5 m.
-- Divided roads on bridges and elevated decks, where both approaches are elevated.
+- Divided roads on bridges and elevated decks, and junctions where one approach is elevated and the other is not, for example a road whose segment runs on as a bridge further along, where both sides meet at the same height.
 - Road Builder roads with more lanes on one side than the other, where the median sits beside the road's middle.
 - A divided side street at a T-junction, also one that leaves the junction as a bridge.
 - Two-way roads with a painted center line, single or double, the game's own or The Curbside Mod's, at T-junctions and crossroads, where both sides of the junction are the same road type. Where two painted roads cross, only the wider one can be closed; if it does not qualify, the junction cannot be closed.
 - A painted strip between the directions with a line along each edge, for example a Road Builder road with an empty lane in the middle and The Curbside Mod's lines along it. Without The Curbside Mod the game draws one center line in a strip up to about 1.5 m wide and no line along a wider one, so a wider strip cannot be closed.
 - Right-hand and left-hand traffic.
-- Tested with Traffic, Traffic Tool Essentials, Road Builder, Driveway Entries and The Curbside Mod loaded, and with this mod alone. Built medians were tested with the grass and tree upgrades, a 5 m Road Builder median and a divided side street that leaves the junction as a bridge. Painted medians were tested with The Curbside Mod's double center line, the game's own single center line without The Curbside Mod, a Road Builder road, 2 m and 4 m painted strips built with Road Builder (with The Curbside Mod's lines along them), a curve of about 40 m radius and a crossroads. Built and painted medians were both tested with left-hand traffic, and with a road built onto a closed junction's approach. Built medians were also tested on an elevated Road Builder highway whose 5 m median sits beside the road's middle: at two loop-ramp junctions, at a ramp junction where one approach has transit stops, and at the nodes between its segments.
+- Tested with Traffic, Traffic Tool Essentials, Road Builder, Driveway Entries and The Curbside Mod loaded, and with this mod alone. Built medians were tested with the grass and tree upgrades, a 5 m Road Builder median and a divided side street that leaves the junction as a bridge. Painted medians were tested with The Curbside Mod's double center line, the game's own single center line without The Curbside Mod, a Road Builder road, 2 m and 4 m painted strips built with Road Builder (with The Curbside Mod's lines along them), a curve of about 40 m radius and a crossroads. Built and painted medians were both tested with left-hand traffic, and with a road built onto a closed junction's approach. Built medians were also tested on an elevated Road Builder highway whose 5 m median sits beside the road's middle: at two loop-ramp junctions, at a ramp junction where one approach has transit stops, and at the nodes between its segments; and on a Road Builder road built from a city road with its 5 m median beside the middle, at an on-ramp junction where one approach is elevated.
 
 **Not supported**
 - Roundabouts, level crossings, tram or train tracks, paths joining the junction, tunnels and middle platforms.
-- Painted medians on elevated roads, and built medians where one approach is elevated and the other is not.
+- Painted medians on elevated roads.
 - Crossroads where both roads are divided, crossroads of two painted roads of the same width, and junctions where more than four roads meet.
 - One-way roads, and roads with no line between their directions.
 - A road, divided or painted, that bends more than about 11 degrees or is steeper than about 8% at the junction, or whose two sides at the junction are more than 1 m apart in height; and roads with two medians side by side (Road Builder), which the panel names.
@@ -73,10 +73,10 @@ Source code for this release is available on [GitHub](https://github.com/dexter-
 	<Tag Value="Code Mod" />
 	<ForumLink Value="" />
 	<!--Keep in step with CS2\UI\mod.json and CS2\Source\AssemblyInfo.cs.-->
-	<ModVersion Value="2.3.0" />
+	<ModVersion Value="2.3.1" />
 	<GameVersion Value="1.7.*" />
 	<!--Publish ignores ChangeLog; NewVersion and Update require it. Write this version's changes before each NewVersion.-->
-	<ChangeLog Value="Built medians can now be closed on bridges and elevated decks, where both approaches are elevated. Road Builder roads with more lanes on one side than the other, whose median sits beside the road's middle, can now be closed. On those roads the mod also fills the lane-wide strip the game leaves out of the pavement beside the median at the nodes between segments, which showed as a slit through a bridge deck. The two approaches of a junction may now be different road types that draw medians of the same width with different pieces, for example where one segment has transit stops. A segment whose course doubles back inside the junction is no longer refused as a sharp bend. Tested on an elevated Road Builder highway with a 5 m median: at two loop-ramp junctions, at a ramp junction where one approach has transit stops, and at the nodes between its segments. Built for game version 1.7.0f1." />
+	<ChangeLog Value="Junctions where one approach is elevated and the other is not can now be closed. On a Road Builder road built from a city road, whose median sits beside the road's middle, the closed median is now drawn straight through the junction. A ramp or side street that merges beside the through road no longer leaves a gap in the junction's pavement once the median is closed. Tested at an on-ramp junction of such a Road Builder road with a 5 m median, where one approach is elevated. Built for game version 1.7.0f1." />
 	<ExternalLink Type="GitHub" Url="https://github.com/dexter-adams/conditional-medians" />
 	<!--AI disclosure (ModPublisher in game 1.6.4): a free-text Disclosure of at most 1000 characters, which
 	    publish.ps1 requires before the first Publish. AiTag elements are matched against the AI-disclosure
