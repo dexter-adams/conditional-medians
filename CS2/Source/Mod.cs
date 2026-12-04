@@ -655,8 +655,7 @@ namespace ConditionalMedians2
                 {
                     Edge = edge,
                     Prefab = prefab,
-                    Direction = direction,
-                    Elevated = (flags & CompositionFlags.General.Elevated) != 0
+                    Direction = direction
                 };
                 if ((flags & CompositionFlags.General.MiddlePlatform) != 0)
                     arm.Problem = "The median holds a transit platform.";
@@ -703,8 +702,13 @@ namespace ConditionalMedians2
                 return Refuse("More than one divided road meets here. A divided side street is supported only at a T-junction.");
             if (first.Problem != null) return Refuse(first.Problem);
             if (second.Problem != null) return Refuse(second.Problem);
-            if (first.Elevated != second.Elevated)
-                return Refuse("The two approaches use different deck types at this junction.");
+            // One approach may be elevated and the other not: a road whose
+            // segment runs on as a bridge, or over a dip, carries the deck's
+            // pieces to its end even where that end lies on the ground. Each
+            // half of the junction is drawn from its own road's composition,
+            // as the game draws any bridge end, and the closed median's
+            // section keeps the deck's own pieces under it. A real step
+            // between the two is refused by the slope and height checks.
             // Two road types may draw their medians with different pieces: a
             // segment with transit stops, or with a grass upgrade, swaps the
             // divider for another piece of the same family. Medians of one
@@ -1098,7 +1102,6 @@ namespace ConditionalMedians2
             internal Entity Edge;
             internal Entity Prefab;
             internal Entity Divider;
-            internal bool Elevated;
             internal float2 Direction;
             internal float Width;
             internal float Offset;

@@ -25,6 +25,9 @@ namespace ConditionalMedians2
     //                   the repair of pieces built on the wrong half (NodeMeshSides)
     //   bend=20         the largest bend, in degrees, at which a divided road
     //                   still counts as running straight through a junction
+    //   cornerslack=0   joins a side-street half only where its corner is the
+    //                   approach's within half a meter (default 1.5 m: a ramp
+    //                   merging beside the through road)
     internal static class MedianDiagnostics
     {
         private static readonly string Path = System.IO.Path.Combine(
@@ -43,10 +46,12 @@ namespace ConditionalMedians2
         internal static bool StreetsNative { get; private set; }
         internal static bool Inspect { get; private set; }
         internal static bool Seams { get; private set; } = true;
+        internal static float CornerSlack { get; private set; } = DefaultCornerSlack;
         // NaN while the file names no limit: the mod's own limit applies.
         internal static float BendDegrees { get; private set; } = float.NaN;
 
         internal const float DefaultClearance = 0.012f;
+        internal const float DefaultCornerSlack = 1.5f;
 
         static MedianDiagnostics() { Read(); }
 
@@ -73,7 +78,7 @@ namespace ConditionalMedians2
             }
             if (exists == Enabled && written == stamp) return false;
             bool strip = true, reverse = false, settle = true, streets = false, inspect = false, seams = true;
-            float clearance = DefaultClearance, lift = float.NaN, bend = float.NaN;
+            float clearance = DefaultClearance, lift = float.NaN, bend = float.NaN, slack = DefaultCornerSlack;
             int native = -1;
             if (exists)
             {
@@ -93,6 +98,7 @@ namespace ConditionalMedians2
                         else if (name == "streets") streets = value == "native";
                         else if (name == "inspect") inspect = on;
                         else if (name == "seams") seams = value != "off" && value != "0" && value != "false";
+                        else if (name == "cornerslack" && number) slack = math.clamp(amount, 0f, 3f);
                         else if (name == "bend" && number) bend = math.clamp(amount, 0f, 60f);
                         else if (name == "clearance" && number) clearance = math.clamp(amount, 0f, 0.2f);
                         else if (name == "lift" && number) lift = math.clamp(amount, -0.2f, 0.5f);
@@ -118,6 +124,7 @@ namespace ConditionalMedians2
             StreetsNative = streets;
             Inspect = inspect;
             Seams = seams;
+            CornerSlack = slack;
             BendDegrees = bend;
             return true;
         }

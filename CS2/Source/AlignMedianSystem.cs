@@ -38,6 +38,7 @@ namespace ConditionalMedians2
             new Dictionary<(Entity, bool), BlockedStrip>();
         private readonly List<(Entity Edge, bool Starts)> unblocked = new List<(Entity, bool)>();
         private readonly Dictionary<Entity, uint> diagnosedStreets = new Dictionary<Entity, uint>();
+        private readonly Dictionary<Entity, uint> diagnosedJoins = new Dictionary<Entity, uint>();
         // Road ends at closed junctions that another mod draws with its own copy
         // of the junction mesh. The copy has no shape rails, so a strip or a
         // divider on its own rails would follow the pavement instead.
@@ -84,6 +85,7 @@ namespace ConditionalMedians2
             foreignDividers.Clear();
             nativeSeen.Clear();
             diagnosedStreets.Clear();
+            diagnosedJoins.Clear();
             aligned.Clear();
             diagnosedGeometry.Clear();
             diagnosedTexture.Clear();
@@ -1030,15 +1032,51 @@ namespace ConditionalMedians2
             {
                 Entity edge = connection.m_Edge;
                 if (edge == first || edge == second || !ReadApproach(node, edge, out bool starts, out var street)) continue;
-                bool left = JoinRoadSurface(ref street.m_Left, ref street.m_SyncVertexTargetsLeft,
-                    a.m_Right, a.m_SyncVertexTargetsRight, aRight, false) ||
-                    JoinRoadSurface(ref street.m_Left, ref street.m_SyncVertexTargetsLeft,
-                        b.m_Right, b.m_SyncVertexTargetsRight, bRight, false);
-                bool right = JoinRoadSurface(ref street.m_Right, ref street.m_SyncVertexTargetsRight,
-                    a.m_Left, a.m_SyncVertexTargetsLeft, aLeft, true) ||
-                    JoinRoadSurface(ref street.m_Right, ref street.m_SyncVertexTargetsRight,
-                        b.m_Left, b.m_SyncVertexTargetsLeft, bLeft, true);
-                if (left && right && math.distancesq(street.m_Left.m_Right.d, street.m_Right.m_Left.d) < 0.0001f)
+                var read = street;
+                // 1 or 2: the half met the first or the second approach at a shared corner.
+                int leftWith = JoinRoadSurface(ref street.m_Left, ref street.m_SyncVertexTargetsLeft,
+                        a.m_Right, a.m_SyncVertexTargetsRight, aRight, false) ? 1
+                    : JoinRoadSurface(ref street.m_Left, ref street.m_SyncVertexTargetsLeft,
+                        b.m_Right, b.m_SyncVertexTargetsRight, bRight, false) ? 2 : 0;
+                int rightWith = JoinRoadSurface(ref street.m_Right, ref street.m_SyncVertexTargetsRight,
+                        a.m_Left, a.m_SyncVertexTargetsLeft, aLeft, true) ? 1
+                    : JoinRoadSurface(ref street.m_Right, ref street.m_SyncVertexTargetsRight,
+                        b.m_Left, b.m_SyncVertexTargetsLeft, bLeft, true) ? 2 : 0;
+                float snapped = 0f;
+                if ((leftWith == 0) != (rightWith == 0) && MedianDiagnostics.CornerSlack > 0f)
+                {
+                    // The game ends two neighbouring roads' curbs where the curve
+                    // that joins them has turned halfway. Between two roads that
+                    // leave the junction side by side, such as a ramp merging
+                    // beside the through road, that curve is a hairpin, and each
+                    // road works out its own point of it: the two corners can lie
+                    // a meter apart. Move the side street's corner onto the
+                    // approach's, on the side street's side of the median, and
+                    // join that half as well.
+                    if (leftWith != 0)
+                    {
+                        var through = leftWith == 1 ? b.m_Left : a.m_Left;
+                        if (SnapCorner(ref street.m_Right, through, true, MedianDiagnostics.CornerSlack, out snapped) &&
+                            JoinRoadSurface(ref street.m_Right, ref street.m_SyncVertexTargetsRight, through,
+                                leftWith == 1 ? b.m_SyncVertexTargetsLeft : a.m_SyncVertexTargetsLeft,
+                                leftWith == 1 ? bLeft : aLeft, true))
+                            rightWith = 3 - leftWith;
+                    }
+                    else
+                    {
+                        var through = rightWith == 1 ? b.m_Right : a.m_Right;
+                        if (SnapCorner(ref street.m_Left, through, false, MedianDiagnostics.CornerSlack, out snapped) &&
+                            JoinRoadSurface(ref street.m_Left, ref street.m_SyncVertexTargetsLeft, through,
+                                rightWith == 1 ? b.m_SyncVertexTargetsRight : a.m_SyncVertexTargetsRight,
+                                rightWith == 1 ? bRight : aRight, false))
+                            leftWith = 3 - rightWith;
+                    }
+                }
+                bool left = leftWith != 0;
+                bool right = rightWith != 0;
+                bool oneMiddle = left && right &&
+                    math.distancesq(street.m_Left.m_Right.d, street.m_Right.m_Left.d) < 0.0001f;
+                if (oneMiddle)
                 {
                     // A T-junction ends both side-street halves at the same curb.
                     // The road surface on either half must use the same middle rail.
@@ -1053,6 +1091,8 @@ namespace ConditionalMedians2
                     street.m_Left.m_Length.y = MathUtils.Length(leftMiddle);
                     street.m_Right.m_Length.x = MathUtils.Length(rightMiddle);
                 }
+                if (MedianDiagnostics.Enabled)
+                    DiagnoseJoin(node, edge, starts, read, street, a, b, leftWith, rightWith, snapped, oneMiddle);
                 if (left && right) MapStrip(strip, edge, starts, ref street);
                 else StripOff(node, edge, starts, left || right ? "the side street meets only one half of the through road" : null);
                 if (left || right) WriteApproach(edge, starts, street);
@@ -1471,6 +1511,53 @@ namespace ConditionalMedians2
                 street.m_Length.y = MathUtils.Length(inner);
             }
             return true;
+        }
+
+        // Moves the end of a side-street half's outer curve onto the through
+        // half's corner, at most slack meters away. The curve keeps its shape.
+        private static bool SnapCorner(ref Segment street, Segment divided, bool right, float slack, out float moved)
+        {
+            var outer = right ? street.m_Right : street.m_Left;
+            var opposite = right ? divided.m_Left : divided.m_Right;
+            float3 delta = opposite.d - outer.d;
+            moved = math.length(delta);
+            if (moved > slack)
+            {
+                moved = 0f;
+                return false;
+            }
+            outer.c += delta;
+            outer.d += delta;
+            if (right)
+            {
+                street.m_Right = outer;
+                street.m_Length.y = MathUtils.Length(outer);
+            }
+            else
+            {
+                street.m_Left = outer;
+                street.m_Length.x = MathUtils.Length(outer);
+            }
+            return true;
+        }
+
+        private void DiagnoseJoin(Entity node, Entity edge, bool starts, EdgeNodeGeometry read, EdgeNodeGeometry joined,
+            EdgeNodeGeometry a, EdgeNodeGeometry b, int leftWith, int rightWith, float snapped, bool shared)
+        {
+            // The joined inner ends are part of the state: a later fit can move
+            // them while the side street's own corners stay where they were.
+            uint state = math.hash(new float4(read.m_Left.m_Left.d.xz, read.m_Right.m_Right.d.xz)) ^
+                (31u * math.hash(new int4(leftWith, rightWith, shared ? 1 : 0, (int)math.round(snapped * 100f)))) ^
+                (17u * math.hash(new float4(joined.m_Left.m_Right.d.xz, joined.m_Right.m_Left.d.xz))) ^
+                math.asuint(MedianDiagnostics.CornerSlack);
+            if (diagnosedJoins.TryGetValue(edge, out uint reported) && reported == state) return;
+            diagnosedJoins[edge] = state;
+            Mod.Log.Info($"DIAG side junction {node.Index} edge {edge.Index}: starts {starts} left with {leftWith} " +
+                $"right with {rightWith} snapped {MedianDiagnostics.N(snapped)} shared {shared} " +
+                $"(cornerslack {MedianDiagnostics.N(MedianDiagnostics.CornerSlack)}) corners: " +
+                $"first left {MedianDiagnostics.V(a.m_Left.m_Left.d)} first right {MedianDiagnostics.V(a.m_Right.m_Right.d)} " +
+                $"second left {MedianDiagnostics.V(b.m_Left.m_Left.d)} second right {MedianDiagnostics.V(b.m_Right.m_Right.d)} | " +
+                $"read {MedianDiagnostics.G(read)} | joined {MedianDiagnostics.G(joined)}");
         }
 
         private static float4 ProjectTargets(float4 targets, float3 corner, float3 oldJoin, float3 newJoin)

@@ -63,6 +63,21 @@ namespace ConditionalMedians2
             prefabs.TryGetPrefab<NetSectionPrefab>(section.m_Section, out var prefab) &&
             prefab.name == "RB Median 5";
 
+        // A section with no width: every piece it can place is zero wide, such
+        // as the empty median Road Builder adds at the middle of its section list.
+        private bool IsEmptySection(NetGeometrySection section)
+        {
+            if (!manager.HasBuffer<NetSectionPiece>(section.m_Section) ||
+                (manager.HasBuffer<NetSubSection>(section.m_Section) &&
+                 manager.GetBuffer<NetSubSection>(section.m_Section, true).Length != 0)) return false;
+            var pieces = manager.GetBuffer<NetSectionPiece>(section.m_Section, true);
+            if (pieces.Length == 0) return false;
+            foreach (var piece in pieces)
+                if (!manager.HasComponent<NetPieceData>(piece.m_Piece) ||
+                    manager.GetComponentData<NetPieceData>(piece.m_Piece).m_Width > 0.01f) return false;
+            return true;
+        }
+
         // A raised piece on the road that stops traffic, closable or not: the
         // median of a road the mod can close, but also each of two medians
         // side by side, or a platform in the middle.
@@ -135,13 +150,17 @@ namespace ConditionalMedians2
                 {
                     var section = original[index];
                     if (hasOffsetDivider && (section.m_Flags & (NonSurface | NetSectionFlags.Median)) == NetSectionFlags.Median &&
-                        prefabs.TryGetPrefab<NetSectionPrefab>(section.m_Section, out var sectionPrefab) &&
-                        sectionPrefab.name == "Highway Median 0" &&
+                        IsEmptySection(section) &&
                         (section.m_CompositionAll.m_General & Closed) == 0)
                     {
                         // Road Builder added a second median at the list
-                        // midpoint. Its mesh would supply the closed node's
-                        // vertex matches at a different lateral position.
+                        // midpoint: an empty one, whose name follows the road
+                        // it was built from (Highway Median 0 on a highway, Road
+                        // Median 0 on a city road, and others). Its mesh would
+                        // supply the closed node's vertex matches at a different
+                        // lateral position, and its zero-width filler would keep
+                        // the junction mesh from being built around the divider
+                        // (NodeMeshSideSystem leaves a mesh with a filler alone).
                         var stemOnly = section;
                         stemOnly.m_CompositionAll.m_General |= Closed;
                         stemOnly.m_CompositionAll.m_Left |= Stem;
