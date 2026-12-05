@@ -183,6 +183,7 @@ foreach (float grade in new[] { 0.03f, -0.03f, 0.05f, -0.05f })
 }
 CheckLayers();
 CheckMouths();
+CheckSlanted();
 
 Console.WriteLine("Five geometry fixtures, the two logged Finchale junctions, their through-lane strips and the rejection/clearance checks passed.");
 
@@ -393,7 +394,7 @@ static float Cover(MedianRibbon ribbon, NativeCurbFit[] fits, float scale)
             float3 pavementLeft = math.lerp(left.Marker(segment / 8f, scale), left.Marker((segment + 1) / 8f, scale), between);
             float3 pavementRight = math.lerp(right.Marker(segment / 8f, scale), right.Marker((segment + 1) / 8f, scale), between);
             var section = ribbon.Section(far ? 1f - t * 0.5f : t * 0.5f);
-            float2 normal = section.Across.xz / ribbon.HalfWidth;
+            float2 normal = section.Normal;
             worst = math.max(worst, math.dot((pavementLeft - math.lerp(skirtLeft, nextLeft, along)).xz, normal));
             worst = math.max(worst, -math.dot((pavementRight - math.lerp(skirtRight, nextRight, along)).xz, normal));
         }
@@ -745,6 +746,201 @@ static void CheckMouths()
         offsets, offsets, 0f, 1f, 0, samples);
     Check(inside > 0 && samples.Count == 0, "pavement past the ribbon's mouth is not sampled");
 }
+
+// A closed junction of a test city where a ramp merges beside a stock divided
+// road at 9 degrees. The game cut the near approach's end on a slant there, so
+// its divider's curbs end 1.6 m apart along the road. The rails are each
+// approach's left outer, left inner, right inner and right outer rail as the
+// game logged them.
+static void CheckSlanted()
+{
+    const string name = "slanted mouth beside a ramp";
+    const float halfWidth = 2.257f;
+    const float pieceHalfWidth = 2.5f;
+    var near = new[]
+    {
+        C(3233.39800f, 385.45810f, 1834.95600f, 3233.39500f, 385.46770f, 1843.02600f, 3233.39400f, 385.46030f, 1851.11800f, 3233.39400f, 385.43760f, 1859.21000f),
+        C(3245.90000f, 385.44920f, 1830.42400f, 3245.89600f, 385.46650f, 1839.25000f, 3245.89200f, 385.46390f, 1848.07600f, 3245.89000f, 385.44260f, 1856.90100f),
+        C(3245.90000f, 385.44920f, 1830.42400f, 3245.89900f, 385.45400f, 1832.86800f, 3246.79400f, 385.41620f, 1835.63600f, 3249.18500f, 385.36940f, 1836.14000f),
+        C(3257.90200f, 385.44070f, 1826.07300f, 3257.90200f, 385.44100f, 1826.20600f, 3257.87600f, 385.47620f, 1826.44200f, 3257.91200f, 385.53400f, 1826.57600f)
+    };
+    var far = new[]
+    {
+        C(3257.88000f, 385.32520f, 1883.38400f, 3257.88500f, 385.38700f, 1873.74400f, 3257.05500f, 385.16680f, 1864.10200f, 3257.44900f, 385.09620f, 1854.47800f),
+        C(3245.88000f, 385.32530f, 1883.37900f, 3245.88500f, 385.38710f, 1873.72500f, 3247.36600f, 385.17680f, 1864.13800f, 3249.98700f, 385.09340f, 1854.84700f),
+        C(3245.88000f, 385.32530f, 1883.37900f, 3245.88400f, 385.38180f, 1874.55300f, 3245.88800f, 385.42130f, 1865.72700f, 3245.89000f, 385.44260f, 1856.90100f),
+        C(3233.88000f, 385.32530f, 1883.37400f, 3233.88400f, 385.37700f, 1875.30400f, 3233.88900f, 385.41500f, 1867.21100f, 3233.89400f, 385.43770f, 1859.11800f)
+    };
+    // The near road is 24.5 m wide with its divider 0.25 m off its middle; the
+    // far road is 24 m wide. The tangents point into the junction.
+    var first = NativeMouth(near[0].a, near[3].a, 0.5f + 0.25f / 24.5f, halfWidth / 24.5f,
+        new float3(-0.0004f, -0.00535f, 1f) * 30f, false);
+    var second = NativeMouth(far[0].a, far[3].a, 0.5f, halfWidth / 24f, new float3(0.00039f, 0.00551f, -1f) * 9f, true);
+    var center = MedianRibbon.FitCenter(first, second, new Bezier4x3(first.Center,
+        math.lerp(first.Center, second.Center, 1f / 3f), math.lerp(first.Center, second.Center, 2f / 3f), second.Center));
+    var ribbon = new MedianRibbon(center, first, second, halfWidth);
+    var sections = new List<MedianSection>();
+    Check(ribbon.Sample(first, second, sections, out var reason), $"{name}: {reason}");
+    float slant = math.dot((first.Left - first.Right).xz * 0.5f, sections[0].Direction);
+    Check(math.abs(slant) > 0.8f, $"{name}: the fixture has the logged slant ({slant:F3} m)");
+
+    // The divider ends on the slant at both curbs, keeps its width across the
+    // road everywhere, and is square at the seam.
+    var last = sections[sections.Count - 1];
+    Check(math.distance(sections[0].Left, first.Left) < 0.001f && math.distance(sections[0].Right, first.Right) < 0.001f &&
+        math.distance(last.Left, second.Left) < 0.001f && math.distance(last.Right, second.Right) < 0.001f,
+        $"{name}: the divider ends on both native mouths");
+    foreach (var section in sections)
+        Check(math.abs(math.dot(section.Across.xz, section.Normal) - halfWidth) < 0.0001f,
+            $"{name}: the slanted sections keep the divider's width across the road");
+    var seam = ribbon.Section(0.5f);
+    Check(math.abs(math.dot(seam.Across.xz, seam.Direction)) < 0.0001f, $"{name}: the seam is square");
+
+    // The native fit, with the pairs built the way AlignMedianSystem.TryAlign builds them.
+    float2 nearFractions = halfWidth / (12.25f + new float2(0.25f, -0.25f));
+    float2 farFractions = halfWidth / 12f;
+    Func<Bezier4x3[], NativeCurbFit[]> fit = inner =>
+    {
+        var nearPair = new NativeCurbFit.RailPair(ribbon, inner[0], near[0], nearFractions.x, inner[1], near[3],
+            nearFractions.y, false);
+        var farPair = new NativeCurbFit.RailPair(ribbon, inner[2], far[3], farFractions.y, inner[3], far[0],
+            farFractions.x, true);
+        NativeCurbFit.Fit(ribbon, nearPair, farPair, out var nearLeft, out var nearRight, out var farLeft, out var farRight);
+        return new[] { nearLeft, nearRight, farLeft, farRight };
+    };
+    var fits = fit(new[] { near[1], near[2], far[2], far[1] });
+    Check(fits[0].Joins(fits[2], first.Left, second.Left, sections[0].Direction, last.Direction) &&
+        fits[1].Joins(fits[3], first.Right, second.Right, sections[0].Direction, last.Direction),
+        $"{name}: the fit meets both native mouths (left {fits[0].JoinReport(fits[2], first.Left, second.Left, sections[0].Direction, last.Direction)}; " +
+        $"right {fits[1].JoinReport(fits[3], first.Right, second.Right, sections[0].Direction, last.Direction)})");
+    var fitted = new List<MedianSection>();
+    Check(NativeCurbFit.Reproduces(ribbon, sections, fits[0], fits[1], fits[2], fits[3], fitted, out reason),
+        $"{name}: {reason}");
+    float widthError = 0f, lean = 0f;
+    for (int i = 0; i < sections.Count; i++)
+    {
+        widthError = math.max(widthError, math.abs(math.dot(fitted[i].Across.xz, sections[i].Normal) - halfWidth));
+        lean = math.max(lean, math.abs(math.dot((fitted[i].Across - sections[i].Across).xz, sections[i].Direction)));
+    }
+
+    // The divider drawn on its own rails starts on the slanted mouth too.
+    var nearRails = new MedianRenderRails(ribbon, false);
+    var farRails = new MedianRenderRails(ribbon, true);
+    Check(MedianRenderRails.Follow(sections, nearRails, farRails, fitted), $"{name}: the divider's own rails follow the ribbon");
+    nearRails.Sample(0f, out var railLeft, out var railRight);
+    Check(math.distance(railLeft, first.Left) < 0.001f && math.distance(railRight, first.Right) < 0.001f,
+        $"{name}: the divider's own rails start on the slanted mouth");
+    float railError = 0f;
+    for (int i = 0; i < sections.Count; i++)
+        railError = math.max(railError, math.max(math.distance(fitted[i].Left, sections[i].Left),
+            math.distance(fitted[i].Right, sections[i].Right)));
+
+    float scale = math.max(fits[0].SeamFraction, fits[1].SeamFraction) * pieceHalfWidth / halfWidth < 0.98f &&
+        math.max(fits[2].SeamFraction, fits[3].SeamFraction) * pieceHalfWidth / halfWidth < 0.98f
+        ? pieceHalfWidth / halfWidth : 1f;
+    Console.WriteLine($"{name}: {sections.Count} sections, curbs {2f * math.abs(slant):F2} m apart along the road at the " +
+        $"near mouth, native width error {widthError:F3} m, lean error {lean:F3} m, own rails within {railError * 1000f:F1} mm");
+    CheckTuck(name, ribbon, sections, scale, pieceHalfWidth - halfWidth, new[] { near[1], near[2], far[2], far[1] }, fit, null);
+
+    // A mouth cut more steeply than 45 degrees across the divider is refused.
+    var steep = NativeMouth(near[0].a + new float3(0f, 0f, 30f), near[3].a, 0.5f + 0.25f / 24.5f, halfWidth / 24.5f,
+        new float3(-0.0004f, -0.00535f, 1f) * 30f, false);
+    var steepCenter = MedianRibbon.FitCenter(steep, second, NetCurve(steep.Center, second.Center));
+    var steepRibbon = new MedianRibbon(steepCenter, steep, second, halfWidth);
+    Check(!steepRibbon.Sample(steep, second, sections, out reason) && reason.Contains("too steeply"),
+        $"{name}: a mouth cut at more than 45 degrees is refused ({reason})");
+
+    // On a grade the leading curb also lies higher; the rise fades with the
+    // lean, so both curbs sit on the road at the seam and on the way there.
+    foreach (float grade in new[] { 0.06f, -0.04f })
+    {
+        var (gradeStart, gradeEnd, gradeGuide) = ArcMouths(0f, 30f, 2.25f, 1f, grade);
+        var gradeRibbon = new MedianRibbon(MedianRibbon.FitCenter(gradeStart, gradeEnd, gradeGuide), gradeStart, gradeEnd, 2.25f);
+        Check(gradeRibbon.Sample(gradeStart, gradeEnd, sections, out reason), $"{name}, {grade:P0} grade: {reason}");
+        float off = 0f;
+        foreach (float time in new[] { 0f, 0.125f, 0.25f, 0.375f, 0.5f, 0.75f, 1f })
+        {
+            var section = gradeRibbon.Section(time);
+            off = math.max(off, math.max(math.abs(section.Left.y - (100f + grade * section.Left.z)),
+                math.abs(section.Right.y - (100f + grade * section.Right.z))));
+        }
+        Check(off < 0.001f, $"{name}: on a {grade:P0} grade both curbs stay on the road ({off * 1000f:F2} mm off)");
+    }
+
+    // A slant within the old tolerance keeps the square cross-section, as
+    // before slants were followed, even on a short ribbon.
+    foreach (var (length, half, cut) in new[] { (30f, 2.25f, 0.2f), (3f, 2.1f, 0.24f), (24f, 0.2f, 0.24f) })
+    {
+        var (smallStart, smallEnd, smallGuide) = ArcMouths(0f, length, half, cut, 0f);
+        var smallRibbon = new MedianRibbon(MedianRibbon.FitCenter(smallStart, smallEnd, smallGuide), smallStart, smallEnd, half);
+        Check(smallRibbon.Sample(smallStart, smallEnd, sections, out reason) && math.all(smallRibbon.Slant == 0f) &&
+            math.abs(math.dot(sections[0].Across.xz, sections[0].Direction)) < 0.0001f,
+            $"{name}: a {cut:F2} m slant on a {length:F0} m ribbon stays square ({reason})");
+    }
+    // A hair over the tolerance is still read as square, and the square
+    // section's own test decides it, as before slants were followed.
+    var (hairStart, hairEnd, hairGuide) = ArcMouths(0f, 30f, 2.25f, 0.2504f, 0f);
+    var hairRibbon = new MedianRibbon(MedianRibbon.FitCenter(hairStart, hairEnd, hairGuide), hairStart, hairEnd, 2.25f);
+    Check(math.all(hairRibbon.Slant == 0f) && !hairRibbon.Sample(hairStart, hairEnd, sections, out reason) &&
+        reason.Contains("do not meet the native road"),
+        $"{name}: a slant a hair over the tolerance is read as square and judged as before ({reason})");
+
+    // On a bend the lean would turn with the road and leave the divider's
+    // own rails; a slanted mouth there is refused, and a gentle bend is drawn.
+    var (bentStart, bentEnd, bentGuide) = ArcMouths(60f, 41.9f, halfWidth, 0.818f, 0f);
+    var bentRibbon = new MedianRibbon(MedianRibbon.FitCenter(bentStart, bentEnd, bentGuide), bentStart, bentEnd, halfWidth);
+    Check(!bentRibbon.Sample(bentStart, bentEnd, sections, out reason) && reason.Contains("bends"),
+        $"{name}: a slanted mouth on a 60 m bend is refused ({reason})");
+    var (gentleStart, gentleEnd, gentleGuide) = ArcMouths(330f, 40f, halfWidth, 0.818f, 0f);
+    var gentleRibbon = new MedianRibbon(MedianRibbon.FitCenter(gentleStart, gentleEnd, gentleGuide), gentleStart, gentleEnd, halfWidth);
+    Check(gentleRibbon.Sample(gentleStart, gentleEnd, sections, out reason), $"{name}, gentle bend: {reason}");
+    var gentleDrawn = new List<MedianSection>();
+    Check(MedianRenderRails.Follow(sections, new MedianRenderRails(gentleRibbon, false), new MedianRenderRails(gentleRibbon, true),
+        gentleDrawn), $"{name}: the divider's own rails follow a slanted mouth on a gentle bend");
+    float gentleError = 0f;
+    for (int i = 0; i < sections.Count; i++)
+        gentleError = math.max(gentleError, math.max(math.distance(gentleDrawn[i].Left, sections[i].Left),
+            math.distance(gentleDrawn[i].Right, sections[i].Right)));
+    Check(gentleError < 0.01f, $"{name}: on a gentle bend the own rails stay within {gentleError * 1000f:F1} mm");
+    float gentleAlignment = math.min(
+        math.dot(math.normalizesafe(gentleRibbon.CurbTangent(0f, true).xz), sections[0].Direction),
+        math.dot(math.normalizesafe(gentleRibbon.CurbTangent(0f, false).xz), sections[0].Direction));
+    Check(gentleAlignment >= 0.999f, $"{name}: on a gentle bend the curbs leave the slanted mouth along the road ({gentleAlignment:F5})");
+    Console.WriteLine($"{name}: seam heights on the road at 6% and -4% grades, small slants square, refused on a 60 m bend, " +
+        $"own rails within {gentleError * 1000f:F1} mm on a 330 m bend");
+}
+
+// Mouths of a ribbon along an arc that starts at the origin heading +z and
+// turns left with this radius (0: straight), on a grade, flat across. The
+// first mouth is cut on a slant, its left curb this far ahead of its middle;
+// the second is square. Returns the mouths and an arc-shaped guide.
+static (MedianMouth, MedianMouth, Bezier4x3) ArcMouths(float radius, float length, float half, float cut, float grade)
+{
+    float3 Lift(float2 p) => new float3(p.x, 100f + grade * p.y, p.y);
+    float angle = radius > 0f ? length / radius : 0f;
+    float2 endPoint = radius > 0f ? new float2(radius * (math.cos(angle) - 1f), radius * math.sin(angle)) : new float2(0f, length);
+    float2 endHeading = new float2(-math.sin(angle), math.cos(angle));
+    float2 startLeft = new float2(-half, cut);
+    float2 startRight = new float2(half, -cut);
+    float2 endAcross = MathUtils.Left(endHeading) * half;
+    float3 Heading(float2 h) => new float3(h.x, grade, h.y) * 10f;
+    var start = new MedianMouth(Lift(startLeft), Lift(startRight), Heading(new float2(0f, 1f)));
+    var end = new MedianMouth(Lift(endPoint + endAcross), Lift(endPoint - endAcross), Heading(endHeading));
+    float handle = radius > 0f ? 4f / 3f * math.tan(angle / 4f) * radius : length / 3f;
+    var guide = new Bezier4x3(Lift(float2.zero), Lift(new float2(0f, handle)), Lift(endPoint - endHeading * handle), Lift(endPoint));
+    return (start, end, guide);
+}
+
+// A mouth read the way AlignMedianSystem.ReadRoad reads it, from the ends of
+// the road's left and right edges looking into the junction.
+static MedianMouth NativeMouth(float3 left, float3 right, float fraction, float share, float3 tangent, bool far)
+{
+    float3 leftCurb = math.lerp(left, right, fraction - share);
+    float3 rightCurb = math.lerp(left, right, fraction + share);
+    return far ? new MedianMouth(rightCurb, leftCurb, -tangent) : new MedianMouth(leftCurb, rightCurb, tangent);
+}
+
+static Bezier4x3 NetCurve(float3 a, float3 d) => new Bezier4x3(a, math.lerp(a, d, 1f / 3f), math.lerp(a, d, 2f / 3f), d);
 
 static Bezier4x3 C(params float[] v) => new Bezier4x3(new float3(v[0], v[1], v[2]), new float3(v[3], v[4], v[5]),
     new float3(v[6], v[7], v[8]), new float3(v[9], v[10], v[11]));
