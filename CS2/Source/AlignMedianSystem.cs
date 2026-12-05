@@ -459,7 +459,7 @@ namespace ConditionalMedians2
                 if (MedianDiagnostics.NativeJunction == node.Index || foreignDividers.Contains(node) ||
                     !renderMesh.Describe(first.NodeComposition, first.Piece, out var nearLayout) ||
                     !renderMesh.Describe(second.NodeComposition, second.Piece, out var farLayout) ||
-                    !FitsRenderRails(ribbon, nearRails, farRails))
+                    !FitsRenderRails(nearRails, farRails))
                 {
                     renderMesh.RequestNative(node, first.NodeComposition, second.NodeComposition);
                 }
@@ -502,11 +502,12 @@ namespace ConditionalMedians2
                 new float4(ribbon.Center.b, a.m_SyncVertexTargetsRight.x),
                 new float4(ribbon.Center.c, b.m_SyncVertexTargetsLeft.w),
                 new float4(ribbon.Center.d, b.m_SyncVertexTargetsRight.x))) ^ math.hash(markers) ^
-                math.hash(new float3x4(a.m_Left.m_Right.c, a.m_Right.m_Left.c, b.m_Left.m_Right.c, b.m_Right.m_Left.c));
+                math.hash(new float3x4(a.m_Left.m_Right.c, a.m_Right.m_Left.c, b.m_Left.m_Right.c, b.m_Right.m_Left.c)) ^
+                (13u * math.hash(ribbon.Slant));
             if (diagnosedGeometry.TryGetValue(node, out uint reported) && reported == state) return;
             diagnosedGeometry[node] = state;
             Mod.Log.Info($"DIAG geometry junction {node.Index}: center {MedianDiagnostics.B(ribbon.Center)} " +
-                $"halfWidth {MedianDiagnostics.N(ribbon.HalfWidth)}");
+                $"halfWidth {MedianDiagnostics.N(ribbon.HalfWidth)} slant {MedianDiagnostics.V(ribbon.Slant)}");
             DiagnoseApproach("first", node, first, a, aScale, aSyncLeft, aSyncRight);
             DiagnoseApproach("second", node, second, b, bScale, bSyncLeft, bSyncRight);
         }
@@ -618,21 +619,9 @@ namespace ConditionalMedians2
             Mod.Log.Info(text.ToString());
         }
 
-        private bool FitsRenderRails(MedianRibbon ribbon, MedianRenderRails first, MedianRenderRails second)
+        private bool FitsRenderRails(MedianRenderRails first, MedianRenderRails second)
         {
-            fittedSections.Clear();
-            foreach (var section in sections)
-            {
-                bool near = section.Time <= 0.5f;
-                float t = (near ? section.Time : 1f - section.Time) * 2f;
-                (near ? first : second).Sample(t, out var a, out var b);
-                if (!near) (a, b) = (b, a);
-                if (math.distance(a, section.Left) > MedianRibbon.JoinTolerance ||
-                    math.distance(b, section.Right) > MedianRibbon.JoinTolerance) return false;
-                fittedSections.Add(new MedianSection(section.Time, (a + b) * 0.5f, (a - b) * 0.5f,
-                    section.Direction, section.Curvature));
-            }
-            if (!MedianRibbon.ValidStrip(fittedSections)) return false;
+            if (!MedianRenderRails.Follow(sections, first, second, fittedSections)) return false;
             foreach (var lane in lanes)
                 if (!MedianRibbon.ClearsLane(fittedSections, lane.Curve, lane.HalfWidth)) return false;
             return true;
@@ -674,35 +663,8 @@ namespace ConditionalMedians2
         private bool CheckNativeFit(MedianRibbon ribbon, NativeCurbFit aLeft, NativeCurbFit aRight,
             NativeCurbFit bLeft, NativeCurbFit bRight, out string reason)
         {
-            fittedSections.Clear();
-            foreach (var section in sections)
-            {
-                bool first = section.Time <= 0.5f;
-                float localTime = (first ? section.Time : 1f - section.Time) * 2f;
-                float3 left = (first ? aLeft : bLeft).Curb(localTime);
-                float3 right = (first ? aRight : bRight).Curb(localTime);
-                var across = (left - right) * 0.5f;
-                float2 normal = section.Across.xz / ribbon.HalfWidth;
-                float widthError = math.abs(2f * math.dot(across.xz, normal) - 2f * ribbon.HalfWidth);
-                float skew = math.abs(math.dot(across.xz, section.Direction));
-                float seamAllowance = MedianRibbon.SeamSkewTolerance * (1f - localTime);
-                if (widthError > MedianRibbon.WidthTolerance || skew > MedianRibbon.WidthTolerance + seamAllowance ||
-                    math.abs(math.dot(left.xz - section.Left.xz, normal)) > MedianRibbon.WidthTolerance ||
-                    math.abs(math.dot(right.xz - section.Right.xz, normal)) > MedianRibbon.WidthTolerance)
-                {
-                    reason = $"the native node mesh cannot reproduce the constant-width curbs at {section.Time:F2} " +
-                        $"(width error {widthError:F3} m, seam skew {skew:F3} m)";
-                    return false;
-                }
-                fittedSections.Add(new MedianSection(section.Time, (left + right) * 0.5f, across,
-                    section.Direction, section.Curvature));
-            }
-
-            if (!MedianRibbon.ValidStrip(fittedSections))
-            {
-                reason = "the native node mesh would fold the median";
+            if (!NativeCurbFit.Reproduces(ribbon, sections, aLeft, aRight, bLeft, bRight, fittedSections, out reason))
                 return false;
-            }
             foreach (var lane in lanes)
             {
                 if (MedianRibbon.ClearsLane(fittedSections, lane.Curve, lane.HalfWidth)) continue;
@@ -1043,7 +1005,18 @@ namespace ConditionalMedians2
                     : JoinRoadSurface(ref street.m_Right, ref street.m_SyncVertexTargetsRight,
                         b.m_Left, b.m_SyncVertexTargetsLeft, bLeft, true) ? 2 : 0;
                 float snapped = 0f;
-                if ((leftWith == 0) != (rightWith == 0) && MedianDiagnostics.CornerSlack > 0f)
+                if (leftWith == 0 && rightWith == 0 && MedianDiagnostics.CornerSlack > 0f)
+                {
+                    // Neither corner is shared. A ramp merging at a shallow angle
+                    // can miss both: the hairpin on one side, and on the other
+                    // side the curve into the through road, where the two roads'
+                    // outer edges end a little apart. Join both halves when both
+                    // corners lie within the slack of the two through halves on
+                    // the side street's side, one half each.
+                    SnapBoth(ref street, a, b, aLeft, aRight, bLeft, bRight, MedianDiagnostics.CornerSlack,
+                        out leftWith, out rightWith, out snapped);
+                }
+                else if ((leftWith == 0) != (rightWith == 0) && MedianDiagnostics.CornerSlack > 0f)
                 {
                     // The game ends two neighbouring roads' curbs where the curve
                     // that joins them has turned halfway. Between two roads that
@@ -1153,6 +1126,16 @@ namespace ConditionalMedians2
             }
             Entity node = context.Node;
             var ribbon = context.Ribbon;
+            // The strip's rails are square to the road at both mouths. Where the
+            // game cut a road's end on a slant, the lanes the strip continues
+            // end on that slant, further along the road the further they lie
+            // from the median. A slant the fit always accepted keeps its strip.
+            if (math.cmax(math.abs(ribbon.Slant)) > MedianRibbon.SeamSkewTolerance)
+            {
+                StripOff(node, edge, starts, $"the through road's end is cut on a slant ({2f * math.cmax(math.abs(ribbon.Slant)):F2} m " +
+                    "between the curbs along the road), and the strip would end square across its lanes");
+                return;
+            }
             blockedStrips.Remove((edge, starts));
             bool foreign = foreignStreets.Contains((edge, starts));
             if ((foreign || MedianDiagnostics.StreetsNative) && EntityManager.TryGetComponent<Composition>(edge, out var own))
@@ -1510,6 +1493,43 @@ namespace ConditionalMedians2
                 street.m_Right = inner;
                 street.m_Length.y = MathUtils.Length(inner);
             }
+            return true;
+        }
+
+        // Snaps both corners of a side street that shares neither: its left half's
+        // onto one through half's corner and its right half's onto the other's,
+        // and joins both halves. Takes the pairing whose farther corner moves
+        // least. Leaves the street as it was unless both corners lie within
+        // slack and both halves join.
+        private static bool SnapBoth(ref EdgeNodeGeometry street, EdgeNodeGeometry a, EdgeNodeGeometry b,
+            float3 aLeft, float3 aRight, float3 bLeft, float3 bRight, float slack,
+            out int leftWith, out int rightWith, out float snapped)
+        {
+            leftWith = rightWith = 0;
+            snapped = 0f;
+            var chosen = street;
+            for (int pairing = 1; pairing <= 2; pairing++)
+            {
+                var leftThrough = pairing == 1 ? a : b;
+                var rightThrough = pairing == 1 ? b : a;
+                var trial = street;
+                if (!SnapCorner(ref trial.m_Left, leftThrough.m_Right, false, slack, out float leftMoved) ||
+                    !SnapCorner(ref trial.m_Right, rightThrough.m_Left, true, slack, out float rightMoved))
+                    continue;
+                float moved = math.max(leftMoved, rightMoved);
+                if (leftWith != 0 && moved >= snapped) continue;
+                if (!JoinRoadSurface(ref trial.m_Left, ref trial.m_SyncVertexTargetsLeft, leftThrough.m_Right,
+                        leftThrough.m_SyncVertexTargetsRight, pairing == 1 ? aRight : bRight, false) ||
+                    !JoinRoadSurface(ref trial.m_Right, ref trial.m_SyncVertexTargetsRight, rightThrough.m_Left,
+                        rightThrough.m_SyncVertexTargetsLeft, pairing == 1 ? bLeft : aLeft, true))
+                    continue;
+                chosen = trial;
+                leftWith = pairing;
+                rightWith = 3 - pairing;
+                snapped = moved;
+            }
+            if (leftWith == 0) return false;
+            street = chosen;
             return true;
         }
 

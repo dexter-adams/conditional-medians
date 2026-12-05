@@ -127,7 +127,7 @@ namespace ConditionalMedians2
         private static float2 SkirtGap(MedianRibbon ribbon, MedianSection section,
             NativeCurbFit left, NativeCurbFit right, float time, float scale)
         {
-            float2 normal = section.Across.xz / ribbon.HalfWidth;
+            float2 normal = section.Normal;
             return new float2(
                 math.dot((left.Marker(time, scale) - (section.Center + section.Across * scale)).xz, normal),
                 -math.dot((right.Marker(time, scale) - (section.Center - section.Across * scale)).xz, normal));
@@ -154,6 +154,46 @@ namespace ConditionalMedians2
                 math.dot(math.normalizesafe(Tangent(0f).xz), startDirection) >= 0.999f &&
                 math.dot(math.normalizesafe(-other.Tangent(0f).xz), endDirection) >= 0.999f &&
                 math.lengthsq(Tangent(1f) + other.Tangent(1f)) <= 0.0001f;
+        }
+
+        // Whether the node meshes, deformed between the fitted rails, draw the
+        // divider at the ribbon's width and lean. Fills fitted with the
+        // cross-sections as drawn.
+        internal static bool Reproduces(MedianRibbon ribbon, List<MedianSection> sections,
+            NativeCurbFit aLeft, NativeCurbFit aRight, NativeCurbFit bLeft, NativeCurbFit bRight,
+            List<MedianSection> fitted, out string reason)
+        {
+            fitted.Clear();
+            foreach (var section in sections)
+            {
+                bool first = section.Time <= 0.5f;
+                float localTime = (first ? section.Time : 1f - section.Time) * 2f;
+                float3 left = (first ? aLeft : bLeft).Curb(localTime);
+                float3 right = (first ? aRight : bRight).Curb(localTime);
+                var across = (left - right) * 0.5f;
+                float2 normal = section.Normal;
+                float widthError = math.abs(2f * math.dot(across.xz, normal) - 2f * ribbon.HalfWidth);
+                // Measured against the section's own lean near a slanted mouth.
+                float skew = math.abs(math.dot((across - section.Across).xz, section.Direction));
+                float seamAllowance = MedianRibbon.SeamSkewTolerance * (1f - localTime);
+                if (widthError > MedianRibbon.WidthTolerance || skew > MedianRibbon.WidthTolerance + seamAllowance ||
+                    math.abs(math.dot(left.xz - section.Left.xz, normal)) > MedianRibbon.WidthTolerance ||
+                    math.abs(math.dot(right.xz - section.Right.xz, normal)) > MedianRibbon.WidthTolerance)
+                {
+                    reason = $"the native node mesh cannot reproduce the constant-width curbs at {section.Time:F2} " +
+                        $"(width error {widthError:F3} m, seam skew {skew:F3} m)";
+                    return false;
+                }
+                fitted.Add(new MedianSection(section.Time, (left + right) * 0.5f, across,
+                    section.Direction, section.Curvature));
+            }
+            if (!MedianRibbon.ValidStrip(fitted))
+            {
+                reason = "the native node mesh would fold the median";
+                return false;
+            }
+            reason = null;
+            return true;
         }
 
         // What Joins measures, for the diagnostics of a fit it refused.
@@ -218,7 +258,7 @@ namespace ConditionalMedians2
                     fit.Add(new float2(0f, rightMouth.y), new float2(0f, rightSeam.y), rightError.y);
                     fit.Add(new float2(0f, rightMouth.z), new float2(0f, rightSeam.z), rightError.z);
 
-                    float2 normal = section.Across.xz / ribbon.HalfWidth;
+                    float2 normal = section.Normal;
                     const float widthWeight = 5f;
                     fit.Add(widthWeight * new float2(math.dot(leftMouth.xz, normal), -math.dot(rightMouth.xz, normal)),
                         widthWeight * new float2(math.dot(leftSeam.xz, normal), -math.dot(rightSeam.xz, normal)),
@@ -288,7 +328,7 @@ namespace ConditionalMedians2
 
                 // The seam marker is at the visible curb. Leave a full half-median
                 // of lateral space behind it so the native curb tread keeps its width.
-                float2 outward = section.Across.xz * ((left ? 1f : -1f) / ribbon.HalfWidth);
+                float2 outward = section.Normal * (left ? 1f : -1f);
                 float span = math.dot((outer.d - join).xz, outward);
                 float seamFraction = ribbon.HalfWidth / (ribbon.HalfWidth + math.max(span, 0.01f));
                 float3 innerJoin = (join - seamFraction * outer.d) / (1f - seamFraction);

@@ -188,7 +188,10 @@ namespace ConditionalMedians2
                 rejected = rejected ??
                     (math.abs(ez - bz) > 0.3f ? "not parallel" :
                     // Ending at or before the junction mouth, coming from this approach.
-                    reach < -1f || reach > MaximumGap ? "ends elsewhere" :
+                    // A road end the game cut on a slant (up to 45 degrees, as
+                    // MedianRibbon allows) ends a line beside the median further
+                    // into the junction, by as much as the line lies off the middle.
+                    reach < -1f - math.abs(ez) || reach > MaximumGap ? "ends elsewhere" :
                     math.dot(b, outward) - reach < 1f ? "points away" : null);
                 if (math.abs(reach) < 8f)
                     why?.Append($" {lane.Index} end ({reach:F2},{ez:F2}) back {bz:F2} {rejected ?? "kept"};");
@@ -196,7 +199,14 @@ namespace ConditionalMedians2
                 // A center line on the axis counts as the left one, so both
                 // approaches agree on it whatever side of zero it reads.
                 int side = center && math.abs(ez) <= CenterTolerance ? 0 : ez > 0f ? 0 : 1;
-                if (has[side] && found[side].Reach <= reach) continue;
+                // A line ending at a square mouth comes first; one further in
+                // only stands in where the end is cut on a slant.
+                if (has[side])
+                {
+                    bool square = reach >= -1f;
+                    bool foundSquare = found[side].Reach >= -1f;
+                    if (foundSquare != square ? foundSquare : found[side].Reach <= reach) continue;
+                }
                 found[side] = new Source
                 {
                     Lane = lane,
@@ -247,8 +257,10 @@ namespace ConditionalMedians2
                 float u = math.abs(zd - za) > 0.01f ? (source.Lateral - za) / (zd - za) : 0.5f;
                 float station = math.dot(math.lerp(a, d, u), source.Outward);
                 // In front of the line's end (within Curbside's zero setback), toward
-                // the junction, and not inside it.
-                if (station < -1f || station > source.Reach + EndTolerance) continue;
+                // the junction, and not inside it. Beside a road end cut on a slant
+                // the line ends further in, and its bar with it.
+                float floor = source.Reach < -1f ? source.Reach - 1f : -1f;
+                if (station < floor || station > source.Reach + EndTolerance) continue;
                 // Curbside cuts its line at the farthest such bar, wherever it lies across
                 // the road; its gap is measured from there.
                 if (!source.Cut || station > source.CutStation)

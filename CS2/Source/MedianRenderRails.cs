@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Colossal.Mathematics;
 using Unity.Mathematics;
 
@@ -38,6 +39,27 @@ namespace ConditionalMedians2
         {
             a = MathUtils.Position(left, time);
             b = MathUtils.Position(right, time);
+        }
+
+        // Whether the two halves' rails draw the divider within the join
+        // tolerance of the ribbon's cross-sections. Fills fitted with the
+        // cross-sections as drawn.
+        internal static bool Follow(List<MedianSection> sections, MedianRenderRails near, MedianRenderRails far,
+            List<MedianSection> fitted)
+        {
+            fitted.Clear();
+            foreach (var section in sections)
+            {
+                bool first = section.Time <= 0.5f;
+                float t = (first ? section.Time : 1f - section.Time) * 2f;
+                (first ? near : far).Sample(t, out var a, out var b);
+                if (!first) (a, b) = (b, a);
+                if (math.distance(a, section.Left) > MedianRibbon.JoinTolerance ||
+                    math.distance(b, section.Right) > MedianRibbon.JoinTolerance) return false;
+                fitted.Add(new MedianSection(section.Time, (a + b) * 0.5f, (a - b) * 0.5f,
+                    section.Direction, section.Curvature));
+            }
+            return MedianRibbon.ValidStrip(fitted);
         }
 
         internal void Pack(float width, float lateralOffset, float halfMeshLength, float halfCurbWidth,
