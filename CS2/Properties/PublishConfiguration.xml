@@ -71,7 +71,7 @@ Source code for this release is available on [GitHub](https://github.com/dexter-
 	<Screenshot Value="Properties/Screenshots/04-tool-closed.jpg" />
 	<Screenshot Value="Properties/Screenshots/05-tool-blocked.jpg" />
 	<Tag Value="Code Mod" />
-	<ForumLink Value="" />
+	<ForumLink Value="https://forum.paradoxplaza.com/forum/threads/conditional-medians-discussion-feedback.1952486/" />
 	<!--Keep in step with CS2\UI\mod.json and CS2\Source\AssemblyInfo.cs.-->
 	<ModVersion Value="2.3.2" />
 	<GameVersion Value="1.7.*" />
