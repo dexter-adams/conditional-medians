@@ -73,10 +73,10 @@ Source code for this release is available on [GitHub](https://github.com/dexter-
 	<Tag Value="Code Mod" />
 	<ForumLink Value="https://forum.paradoxplaza.com/forum/threads/conditional-medians-discussion-feedback.1952486/" />
 	<!--Keep in step with CS2\UI\mod.json and CS2\Source\AssemblyInfo.cs.-->
-	<ModVersion Value="2.3.2" />
+	<ModVersion Value="2.3.3" />
 	<GameVersion Value="1.7.*" />
 	<!--Publish ignores ChangeLog; NewVersion and Update require it. Write this version's changes before each NewVersion.-->
-	<ChangeLog Value="A ramp that merges beside a divided road at a shallow angle, so that neither of its corners meets the through road's, no longer leaves a piece of the median's grass and curb in the gore once the median is closed. Where the game cuts a road's end at the junction on a slant across the median, the closed median is now drawn to that slanted end on a straight or gently curved road, instead of the junction keeping its regular road surface. Tested in the game at a 24 m divided road with a ramp merging beside it at about 9 degrees. Built for game version 1.7.0f1." />
+	<ChangeLog Value="On a divided road whose median sits off the road's middle, such as a Road Builder road with a different number of lanes on each side, a closed median at a side street or ramp now runs straight through the junction. Before, the game drew the junction around the road's middle, which left a wedge of grass in the junction, and the mod laid the junction out again every frame. If the game does not rebuild such a junction, the mod now stops after a few seconds and says so in its log. Tested in the game at a Road Builder road with two lanes on one side and three on the other, where a ramp joins at a closed median. Built for game version 1.7.0f1." />
 	<ExternalLink Type="GitHub" Url="https://github.com/dexter-adams/conditional-medians" />
 	<!--AI disclosure (ModPublisher in game 1.6.4): a free-text Disclosure of at most 1000 characters, which
 	    publish.ps1 requires before the first Publish. AiTag elements are matched against the AI-disclosure
