@@ -41,14 +41,19 @@ namespace ConditionalMedians2
         private EntityQuery compositions;
         private EntityQuery roads;
         // The game's mesh of a junction composition, and its repaired copy
-        // (none yet while the game still builds it).
-        private readonly Dictionary<Entity, Entity> repaired = new Dictionary<Entity, Entity>();
-        private readonly Dictionary<Entity, Entity> templates = new Dictionary<Entity, Entity>();
+        // (none yet while the game still builds it, or none to be had). The
+        // game gives two compositions the same mesh when their pieces match,
+        // and only a closed junction's through approach is built around a
+        // divider beside the middle: each mesh is judged once for through
+        // approaches and once for every other composition.
+        private readonly Dictionary<(Entity Mesh, bool Closed), Entity> repaired = new Dictionary<(Entity, bool), Entity>();
+        private readonly Dictionary<(Entity Mesh, bool Closed), Entity> templates = new Dictionary<(Entity, bool), Entity>();
+        // A repaired copy, and the game's mesh it was made of.
         private readonly Dictionary<Entity, Entity> sources = new Dictionary<Entity, Entity>();
         // Meshes with every piece on its own half.
-        private readonly HashSet<Entity> sound = new HashSet<Entity>();
+        private readonly HashSet<(Entity Mesh, bool Closed)> sound = new HashSet<(Entity, bool)>();
         private readonly HashSet<Entity> changed = new HashSet<Entity>();
-        private readonly List<Entity> collected = new List<Entity>();
+        private readonly List<(Entity Mesh, bool Closed)> collected = new List<(Entity, bool)>();
         private int orderVersion = -1;
         private int frames;
         private bool applied = true;
@@ -110,20 +115,30 @@ namespace ConditionalMedians2
             return false;
         }
 
-        // The middle a junction mesh is built around: the road's own, except at
-        // a closed junction whose divider lies beside it (a Road Builder road
-        // with unequal sides). There the two halves of the drawn junction meet
-        // at the divider, as the median's fit lays them (AlignMedianSystem), so
-        // the mesh is built around the divider's center line.
+        // The middle a junction mesh is built around: the road's own, except on
+        // a through approach of a closed junction whose divider lies beside it
+        // (a Road Builder road with unequal sides). There the two halves of the
+        // drawn junction meet at the divider, as the median's fit lays them
+        // (AlignMedianSystem), so the mesh is built around the divider's center
+        // line. Road Builder names that divider's section for a side, around an
+        // empty median at the middle of its list, or, when the divider itself is
+        // at the middle of the list, as the median; either way it can lie beside
+        // the road's middle. A divider at the road's middle leaves the middle as
+        // it is, and so does a side street's end (marked Stem), which the fit
+        // does not lay at its divider.
+        // A through approach's end at a closed junction: closed, and not a side
+        // street's end, which carries the Stem marker as well.
+        private static bool Through(NetCompositionData data) =>
+            (data.m_Flags.m_General & NativeSections.Closed) != 0 && (data.m_Flags.m_Left & NativeSections.Stem) == 0;
+
         internal static float Middle(DynamicBuffer<NetCompositionPiece> pieces, NetCompositionData data)
         {
-            if ((data.m_Flags.m_General & NativeSections.Closed) == 0) return data.m_MiddleOffset;
+            if (!Through(data)) return data.m_MiddleOffset;
             float center = 0f;
             int found = 0;
             foreach (var piece in pieces)
             {
-                if (!NativeSections.IsPhysicalDivider(piece) ||
-                    (piece.m_SectionFlags & (Unsided | NetSectionFlags.Median)) != 0) continue;
+                if (!NativeSections.IsPhysicalDivider(piece) || (piece.m_SectionFlags & Unsided) != 0) continue;
                 center = piece.m_Offset.x;
                 found++;
             }
@@ -143,6 +158,20 @@ namespace ConditionalMedians2
             {
                 data.m_MiddleOffset = middle;
                 count++;
+                // The game's mesh factory gives a template any mesh it already
+                // has whose pieces match (piece, offset, and the Median, Left,
+                // Right, AlignCenter and HalfLength section flags), and it does
+                // not compare the middle: a copy that differs from the game's
+                // mesh only in its middle would get the game's mesh back. The
+                // divider's AlignCenter flag takes part in that match but not in
+                // building the mesh, so the copy flips it to get a mesh of its own.
+                for (int i = 0; i < pieces.Length; i++)
+                {
+                    var piece = pieces[i];
+                    if (!NativeSections.IsPhysicalDivider(piece) || (piece.m_SectionFlags & Unsided) != 0) continue;
+                    piece.m_SectionFlags ^= NetSectionFlags.AlignCenter;
+                    pieces[i] = piece;
+                }
             }
             for (int i = 0; i < pieces.Length; i++)
             {
@@ -209,8 +238,11 @@ namespace ConditionalMedians2
                             Draw(entities[i], original);
                         continue;
                     }
-                    if (sound.Contains(mesh) || sources.ContainsKey(mesh)) continue;
-                    if (repaired.TryGetValue(mesh, out var known))
+                    // A side street's end is judged with the open compositions
+                    // that may share its mesh, never with the through approaches.
+                    var key = (mesh, Through(datas[i]));
+                    if (sound.Contains(key) || sources.ContainsKey(mesh)) continue;
+                    if (repaired.TryGetValue(key, out var known))
                     {
                         if (known == Entity.Null) continue;
                         if (EntityManager.Exists(known))
@@ -218,7 +250,7 @@ namespace ConditionalMedians2
                             Draw(entities[i], known);
                             continue;
                         }
-                        repaired.Remove(mesh);
+                        repaired.Remove(key);
                         sources.Remove(known);
                     }
                     // A mesh is read by the middle it was built around, which a
@@ -228,7 +260,7 @@ namespace ConditionalMedians2
                         built.m_MiddleOffset = meshData.m_MiddleOffset;
                     if (!NeedsRepair(mesh, built, out string what))
                     {
-                        sound.Add(mesh);
+                        sound.Add(key);
                         continue;
                     }
                     // A render-only template for the game's mesh factory, which
@@ -241,8 +273,8 @@ namespace ConditionalMedians2
                     // The mesh factory reads the middle from the template.
                     Correct(pieces, ref built);
                     EntityManager.SetComponentData(template, built);
-                    repaired[mesh] = Entity.Null;
-                    templates[mesh] = template;
+                    repaired[key] = Entity.Null;
+                    templates[key] = template;
                     Mod.Log.Info($"Junction mesh {mesh.Index} (composition {entities[i].Index}, width {datas[i].m_Width:F2} m, " +
                         $"middle at {datas[i].m_MiddleOffset:F2} m) builds a piece on the wrong half: {what}. Repairing its copy.");
                 }
@@ -265,10 +297,17 @@ namespace ConditionalMedians2
                 if (!EntityManager.TryGetComponent<NetCompositionMeshRef>(pair.Value, out var reference) ||
                     reference.m_Mesh == Entity.Null) continue;
                 EntityManager.DestroyEntity(pair.Value);
-                repaired[pair.Key] = reference.m_Mesh;
-                sources[reference.m_Mesh] = pair.Key;
                 collected.Add(pair.Key);
-                Mod.Log.Info($"Junction mesh {pair.Key.Index} is drawn as repaired mesh {reference.m_Mesh.Index}.");
+                if (reference.m_Mesh == pair.Key.Mesh)
+                {
+                    // The factory matched the copy to the game's own mesh. It
+                    // stays as it is, and is not tried again.
+                    Mod.Log.Info($"Junction mesh {pair.Key.Mesh.Index}: the game gave its repaired copy the same mesh back; it is drawn as it is.");
+                    continue;
+                }
+                repaired[pair.Key] = reference.m_Mesh;
+                sources[reference.m_Mesh] = pair.Key.Mesh;
+                Mod.Log.Info($"Junction mesh {pair.Key.Mesh.Index} is drawn as repaired mesh {reference.m_Mesh.Index}.");
             }
             foreach (var mesh in collected) templates.Remove(mesh);
             if (collected.Count != 0) rescan = true;

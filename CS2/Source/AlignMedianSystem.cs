@@ -178,7 +178,27 @@ namespace ConditionalMedians2
                 foreach (var lane in lanes)
                     inputs.Value.w ^= Fingerprint(lane.Curve.a) + 31u * Fingerprint(lane.Curve.b) +
                         397u * Fingerprint(lane.Curve.c) + 997u * Fingerprint(lane.Curve.d) + math.asuint(lane.HalfWidth);
+                // A rejection made with junction mesh repair off (seams=off) must
+                // not outlive the setting: turning it back on fits the junction again.
+                if (!MedianDiagnostics.Seams) inputs.Value.w ^= 0x9E3779B9u;
                 if (medians.KeepsRejection(node, inputs)) continue;
+                if (!first.MeshCentered || !second.MeshCentered)
+                {
+                    // The junction is laid again once it draws the mesh built
+                    // around the divider; nothing is fitted before.
+                    string unbuilt = !MedianDiagnostics.Seams
+                        ? "its divider lies beside the road's middle, and junction mesh repair is off (seams=off)"
+                        : medians.WaitForCenteredMesh(node,
+                            first.MeshCentered ? Entity.Null : first.NodeComposition, first.DividerOffset,
+                            second.MeshCentered ? Entity.Null : second.NodeComposition, second.DividerOffset) ? null
+                        : "its divider lies beside the road's middle, and the junction's mesh was not rebuilt around it";
+                    if (unbuilt == null) continue;
+                    MedianTextureSystem.Clear(EntityManager, first.Edge, node);
+                    MedianTextureSystem.Clear(EntityManager, second.Edge, node);
+                    HideStrips(node, first.Edge, second.Edge);
+                    medians.ReportGeometry(node, inputs, unbuilt);
+                    continue;
+                }
                 if (!TryAlign(node, first, second, guide, out string reason))
                 {
                     MedianTextureSystem.Clear(EntityManager, first.Edge, node);
@@ -710,6 +730,7 @@ namespace ConditionalMedians2
                 var left = starts ? MathUtils.Invert(native.m_Start.m_Right) : native.m_End.m_Left;
                 var right = starts ? MathUtils.Invert(native.m_Start.m_Left) : native.m_End.m_Right;
                 float fraction = 0.5f + offset / edgeData.m_Width;
+                bool centered = true;
                 if (beside)
                 {
                     // The closed composition's markers, without the divider's
@@ -739,12 +760,9 @@ namespace ConditionalMedians2
                     geometry.m_Left.m_Right.a = center;
                     geometry.m_Right.m_Left.a = center;
                     // The closed junction must draw the mesh built around the
-                    // divider before its halves are laid there.
-                    if ((data.m_Flags.m_General & NativeSections.Closed) != 0 &&
-                        !(EntityManager.TryGetComponent<NetCompositionMeshRef>(nodeComposition, out var drawn) &&
-                          EntityManager.TryGetComponent<NetCompositionMeshData>(drawn.m_Mesh, out var drawnData) &&
-                          math.abs(drawnData.m_MiddleOffset - offset) <= 0.1f))
-                        meshReady = false;
+                    // divider (NodeMeshSideSystem) before its halves are laid there.
+                    centered = (data.m_Flags.m_General & NativeSections.Closed) == 0 ||
+                        medians.DrawsAround(nodeComposition, offset);
                 }
                 float fractionWidth = halfWidth / edgeData.m_Width;
                 float3 tangent = math.lerp(MathUtils.EndTangent(left), MathUtils.EndTangent(right), fraction);
@@ -764,6 +782,7 @@ namespace ConditionalMedians2
                         (native.m_Start.m_Length + native.m_End.m_Length).y, fraction),
                     Piece = piece.m_Piece,
                     MeshReady = meshReady,
+                    MeshCentered = centered,
                     EdgeComposition = composition.m_Edge,
                     DividerOffset = offset,
                     Beside = beside,
@@ -1043,6 +1062,34 @@ namespace ConditionalMedians2
                                 rightWith == 1 ? b.m_SyncVertexTargetsRight : a.m_SyncVertexTargetsRight,
                                 rightWith == 1 ? bRight : aRight, false))
                             leftWith = 3 - rightWith;
+                    }
+                }
+                // Markers at the same offset share one target, as the game pairs
+                // them at both ends of a half and as ApplyFits does for the through
+                // road. A joined half gets new targets at both ends (JoinRoadSurface):
+                // where two of its markers coincide, such as the lane edge of a
+                // one-way ramp with no marker at its middle, two targets would leave
+                // the vertices on that line to float rounding, landing on either one,
+                // meters apart.
+                if ((leftWith != 0 || rightWith != 0) && EntityManager.TryGetComponent<Composition>(edge, out var streetSelected) &&
+                    EntityManager.TryGetComponent<NetCompositionData>(starts ? streetSelected.m_StartNode : streetSelected.m_EndNode,
+                        out var streetData))
+                {
+                    float4 offsetsLeft = streetData.m_SyncVertexOffsetsLeft;
+                    float4 offsetsRight = streetData.m_SyncVertexOffsetsRight;
+                    if (leftWith != 0)
+                    {
+                        if (offsetsLeft.w < 0.9999f && offsetsLeft.w <= offsetsLeft.z + 0.0001f)
+                            street.m_SyncVertexTargetsLeft.w = street.m_SyncVertexTargetsLeft.z;
+                        if (offsetsLeft.x > 0.0001f && offsetsLeft.y <= offsetsLeft.x + 0.0001f)
+                            street.m_SyncVertexTargetsLeft.x = street.m_SyncVertexTargetsLeft.y;
+                    }
+                    if (rightWith != 0)
+                    {
+                        if (offsetsRight.x > 0.0001f && offsetsRight.x >= offsetsRight.y - 0.0001f)
+                            street.m_SyncVertexTargetsRight.x = street.m_SyncVertexTargetsRight.y;
+                        if (offsetsRight.w < 0.9999f && offsetsRight.z >= offsetsRight.w - 0.0001f)
+                            street.m_SyncVertexTargetsRight.w = street.m_SyncVertexTargetsRight.z;
                     }
                 }
                 bool left = leftWith != 0;
@@ -1621,6 +1668,9 @@ namespace ConditionalMedians2
             internal float MouthStation;
             internal Entity Piece;
             internal bool MeshReady;
+            // The junction draws the mesh built around a divider that lies
+            // beside the road's middle (always true for any other divider).
+            internal bool MeshCentered;
             internal Entity EdgeComposition;
             internal float DividerOffset;
             internal float PieceHalfWidth;

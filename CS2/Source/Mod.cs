@@ -218,6 +218,21 @@ namespace ConditionalMedians2
             new Dictionary<Entity, (Entity, Entity)>();
         private readonly Dictionary<Entity, (Entity First, Entity Second)> pendingRenderMeshes =
             new Dictionary<Entity, (Entity, Entity)>();
+        // Closures whose divider lies beside the road's middle, waiting for
+        // their junction to draw the mesh built around the divider.
+        private readonly Dictionary<Entity, CenteredWait> pendingCenteredMeshes = new Dictionary<Entity, CenteredWait>();
+        // NodeMeshSideSystem builds that mesh within a few frames, or within
+        // its rescan of 120 frames at the latest.
+        private const int CenteredWaitFrames = 600;
+        private struct CenteredWait
+        {
+            internal Entity First;
+            internal float FirstOffset;
+            internal Entity Second;
+            internal float SecondOffset;
+            internal int Frames;
+            internal bool Expired;
+        }
         private readonly List<Entity> expired = new List<Entity>();
         private readonly HashSet<Entity> confirmed = new HashSet<Entity>();
         private readonly Dictionary<Entity, int> loadRefreshes = new Dictionary<Entity, int>();
@@ -1159,6 +1174,36 @@ namespace ConditionalMedians2
         internal void WaitForMedianRenderMesh(Entity node, Entity first, Entity second) =>
             pendingRenderMeshes[node] = (first, second);
 
+        // Whether a junction composition draws a mesh built around the given
+        // middle (the divider's center line, in the composition's own frame).
+        internal bool DrawsAround(Entity composition, float middle) =>
+            EntityManager.TryGetComponent<NetCompositionMeshRef>(composition, out var drawn) &&
+            EntityManager.TryGetComponent<NetCompositionMeshData>(drawn.m_Mesh, out var data) &&
+            math.abs(data.m_MiddleOffset - middle) <= 0.1f;
+
+        // Waits for the junction compositions to draw meshes built around their
+        // dividers (Entity.Null for an approach that already does). The junction
+        // is laid again once they do. Returns false when the wait has run out:
+        // the mesh was not rebuilt.
+        internal bool WaitForCenteredMesh(Entity node, Entity first, float firstOffset, Entity second, float secondOffset)
+        {
+            pendingCenteredMeshes.TryGetValue(node, out var wait);
+            // Other compositions (the junction was rebuilt) start a wait of their
+            // own; an approach that now draws its mesh (Entity.Null) does not.
+            if ((first != Entity.Null && first != wait.First) || (second != Entity.Null && second != wait.Second)) wait = default;
+            else if (wait.Expired)
+            {
+                pendingCenteredMeshes.Remove(node);
+                return false;
+            }
+            wait.First = first;
+            wait.FirstOffset = firstOffset;
+            wait.Second = second;
+            wait.SecondOffset = secondOffset;
+            pendingCenteredMeshes[node] = wait;
+            return true;
+        }
+
         internal bool ConsumeReadyMesh(Entity node)
         {
             bool piecesReady = pendingMedianMeshes.TryGetValue(node, out var pieces) &&
@@ -1167,7 +1212,26 @@ namespace ConditionalMedians2
                 HasRenderMesh(render.First) && HasRenderMesh(render.Second);
             if (piecesReady) pendingMedianMeshes.Remove(node);
             if (renderReady) pendingRenderMeshes.Remove(node);
-            return piecesReady || renderReady;
+            bool centeredReady = ConsumeCenteredMesh(node);
+            return piecesReady || renderReady || centeredReady;
+        }
+
+        // Checked every frame, and cheap: the junction is laid again only once
+        // both compositions draw the rebuilt mesh, or once to report that the
+        // wait ran out.
+        private bool ConsumeCenteredMesh(Entity node)
+        {
+            if (!pendingCenteredMeshes.TryGetValue(node, out var wait) || wait.Expired) return false;
+            if ((wait.First == Entity.Null || DrawsAround(wait.First, wait.FirstOffset)) &&
+                (wait.Second == Entity.Null || DrawsAround(wait.Second, wait.SecondOffset)))
+            {
+                pendingCenteredMeshes.Remove(node);
+                return true;
+            }
+            if (GameManager.instance != null && !GameManager.instance.isGameLoading && ++wait.Frames >= CenteredWaitFrames)
+                wait.Expired = true;
+            pendingCenteredMeshes[node] = wait;
+            return wait.Expired;
         }
 
         // Requests a refresh for a closure the alignment pass has not reached
@@ -1209,6 +1273,8 @@ namespace ConditionalMedians2
 
         internal void ReportGeometry(Entity node, Hash128 inputs, string reason)
         {
+            // The fit is done, or refused: no wait for a rebuilt mesh outlives it.
+            pendingCenteredMeshes.Remove(node);
             if (reason == null)
             {
                 rechecks.Remove(node);
@@ -1519,6 +1585,7 @@ namespace ConditionalMedians2
                 draining.Remove(node);
                 pendingMedianMeshes.Remove(node);
                 pendingRenderMeshes.Remove(node);
+                pendingCenteredMeshes.Remove(node);
             }
         }
 
@@ -1599,6 +1666,7 @@ namespace ConditionalMedians2
             draining.Remove(node);
             pendingMedianMeshes.Remove(node);
             pendingRenderMeshes.Remove(node);
+            pendingCenteredMeshes.Remove(node);
             Mark(node, false);
         }
 
@@ -1617,6 +1685,7 @@ namespace ConditionalMedians2
             rejectionReasons.Clear();
             pendingMedianMeshes.Clear();
             pendingRenderMeshes.Clear();
+            pendingCenteredMeshes.Clear();
             requested = Entity.Null;
             lastToggled = Entity.Null;
             status = "";
