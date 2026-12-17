@@ -885,6 +885,7 @@ namespace ConditionalMedians2
                 // which is taken at the junction's center.
                 if (!MedianLines.Outward(EntityManager, edge, node, out arm.Outward) ||
                     !PaintedCenter(edge, isStart, arm.Outward, out arm.Center, out arm.HalfWidth)) continue;
+                arm.EndSlope = MedianLines.EndSlope(EntityManager, edge, node, arm.Outward);
                 if ((flags & CompositionFlags.General.Tunnel) != 0) arm.Problem = "Junctions in tunnels are not supported.";
                 else if ((flags & CompositionFlags.General.Elevated) != 0) arm.Problem = "Elevated junctions are not supported.";
                 else if (math.abs(tangent.y) > 0.08f || math.lengthsq(tangent.xz) < 0.9f)
@@ -1019,7 +1020,7 @@ namespace ConditionalMedians2
             if (!EntityManager.TryGetComponent<Curve>(arm.Edge, out var road)) return false;
             float x = painted.Local(MathUtils.Position(road.m_Bezier, 0.5f)).x;
             if (math.abs(x) < 0.5f) return false;
-            MedianLines.FindSources(EntityManager, markings, math.sign(x), arm.Outward, painted, found, has);
+            MedianLines.FindSources(EntityManager, markings, math.sign(x), arm.Outward, arm.EndSlope, painted, found, has);
             return true;
         }
 
@@ -1092,6 +1093,8 @@ namespace ConditionalMedians2
             internal Entity Prefab;
             internal float2 Direction;
             internal float2 Outward;
+            // How the road's end is cut, as the line continuation reads it.
+            internal float EndSlope;
             internal float Width;
             internal float3 Center;
             internal float HalfWidth;

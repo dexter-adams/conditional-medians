@@ -52,10 +52,19 @@ namespace ConditionalMedians2
         internal const float SamplingError = 0.0125f;
         internal const float WidthTolerance = 0.12f;
         // The steepest slant a mouth may have, as the distance along the road
-        // from its middle to either curb: up to the divider's half width (45
-        // degrees), and up to this share of the half's length, so the slant
-        // fades out over the half without stretching one curb much.
-        private const float SlantShare = 0.15f;
+        // from its middle to either curb: up to this many times the divider's
+        // half width (about 72 degrees). A one-lane ramp leaving a divided road
+        // at a fraction of a degree has the game cut the road's end at 2.44
+        // times the half width (68 degrees), its curbs 10.24 m apart along the
+        // road on a 37.9 m ribbon.
+        internal const float SteepestSlant = 3f;
+        // And the lean's fade-out over its half may make neither curb run more
+        // than this share faster or slower than the middle: a slant of at most
+        // 30% of the half's length on a straight half with evenly spaced
+        // handles, less where the handles crowd the half toward one end. A
+        // bend's own difference between the curbs comes on top, as on any
+        // divider.
+        private const float CurbStretch = 0.45f;
         // A slanted mouth leans the curbs along the road's direction, which
         // turns on a bend; one cubic per half follows that only while the
         // slant times the half's turn (radians) stays under this many meters.
@@ -271,12 +280,20 @@ namespace ConditionalMedians2
         internal bool Sample(MedianMouth start, MedianMouth end, List<MedianSection> sections, out string reason)
         {
             sections.Clear();
-            float limit = math.max(SeamSkewTolerance,
-                math.min(HalfWidth, MathUtils.Length(Center) * (0.5f * SlantShare)));
+            float limit = math.max(SeamSkewTolerance, HalfWidth * SteepestSlant);
+            string apart = $"{2f * math.abs(slant.x):F2} m and {2f * math.abs(slant.y):F2} m between the curbs along the road";
             if (math.cmax(math.abs(slant)) > limit + 0.0001f)
             {
-                reason = $"the road's end is cut too steeply across the median ({2f * math.abs(slant.x):F2} m and " +
-                    $"{2f * math.abs(slant.y):F2} m between the curbs along the road, at most {2f * limit:F2} m)";
+                reason = $"the road's end is cut too steeply across the median ({apart}, at most {2f * limit:F2} m)";
+                return false;
+            }
+            float stretch = SlantStretch();
+            if (stretch > CurbStretch + 0.0001f)
+            {
+                reason = stretch >= float.MaxValue
+                    ? $"the road's end is cut too steeply across the median for its length ({apart}; the middle stalls on the slanted half)"
+                    : $"the road's end is cut too steeply across the median for its length ({apart}; a curb would run up to " +
+                      $"{stretch * 100f:F1}% faster or slower than the middle, at most {CurbStretch * 100f:F0}%)";
                 return false;
             }
             if (!SlantFollowsBend(out float bend))
@@ -301,6 +318,23 @@ namespace ConditionalMedians2
             }
             reason = null;
             return true;
+        }
+
+        // How much faster or slower than the middle a curb runs, at most, as a
+        // slanted mouth's lean fades out over its half: the lean's rate along
+        // the road against the middle's own speed. Zero with square mouths.
+        private float SlantStretch()
+        {
+            float stretch = 0f;
+            for (int i = 1; i < 128; i++)
+            {
+                float time = i / 128f;
+                Shift(time, out _, out float rate);
+                if (rate == 0f) continue;
+                float speed = math.length(MathUtils.Tangent(Center, time).xz);
+                stretch = math.max(stretch, speed > 0.0001f ? math.abs(rate) / speed : float.MaxValue);
+            }
+            return stretch;
         }
 
         // Whether each slanted half runs straight enough for its lean: the

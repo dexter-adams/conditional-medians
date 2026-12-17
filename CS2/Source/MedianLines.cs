@@ -47,9 +47,9 @@ namespace ConditionalMedians2
         };
 
         // How far from the median's center line an edge line may lie, beyond
-        // the divider's half width, and how far before the junction it may end.
+        // the divider's half width. How far before the junction it may end is
+        // MedianLineEnds.MaximumGap, measured from the road's end.
         private const float MaximumOffset = 2.0f;
-        private const float MaximumGap = 4.0f;
         // The length of line, back from its end, that must run along the median.
         private const float EndSample = 3f;
 
@@ -63,6 +63,10 @@ namespace ConditionalMedians2
             // Station of the end: its distance from the median's end, measured
             // outward along the road, negative inside the junction.
             internal float Reach;
+            // Station where the road's end crosses the line: zero at a square
+            // end, and on a road end the game cut on a slant, further out on one
+            // side of the median and further in on the other.
+            internal float RoadEnd;
             // The road at the median's end: where it meets the junction, its
             // direction away from the junction, and the line's distance across it.
             internal float2 Mouth;
@@ -112,6 +116,18 @@ namespace ConditionalMedians2
             return true;
         }
 
+        // How far the road's end, as the game cut it at this junction, runs
+        // along the road (outward) per meter across it toward the left of
+        // outward: zero at a square end. See MedianLineEnds.Slope.
+        internal static float EndSlope(EntityManager entities, Entity edge, Entity node, float2 outward)
+        {
+            if (!entities.TryGetComponent<Game.Net.Edge>(edge, out var ends) ||
+                !entities.TryGetComponent<Game.Net.EdgeGeometry>(edge, out var shape)) return 0f;
+            bool start = ends.m_Start == node;
+            return MedianLineEnds.Slope((start ? shape.m_Start.m_Left.a : shape.m_End.m_Left.d).xz,
+                (start ? shape.m_Start.m_Right.a : shape.m_End.m_Right.d).xz, outward);
+        }
+
         // A drawn lane that carries no traffic and is not hidden: a road
         // marking someone can see, the game's or another mod's.
         internal static bool IsVisibleMarking(EntityManager entities, Entity lane) =>
@@ -147,7 +163,8 @@ namespace ConditionalMedians2
         private const float CenterReach = 1.8f;
         private const float CenterTolerance = 0.08f;
 
-        internal static void FindSources(EntityManager entities, List<Entity> lanes, float sign, float2 outward,
+        // The road's end slope is EndSlope's, for the same road and outward.
+        internal static void FindSources(EntityManager entities, List<Entity> lanes, float sign, float2 outward, float endSlope,
             MedianGeometry median, Source[] found, bool[] has, System.Text.StringBuilder why = null)
         {
             bool center = median.Painted;
@@ -158,10 +175,14 @@ namespace ConditionalMedians2
                 return;
             }
             float2 mouth = median.Center.xz + median.Axis * (median.HalfLength * sign);
-            // Across the road, signed like the median's own lateral axis.
+            // Across the road, signed like the median's own lateral axis, and the
+            // road end's slope measured the same way.
             float2 axis = outward * sign;
             float2 across = new float2(-axis.y, axis.x);
-            why?.Append($" {lanes.Count} markings, outward ({outward.x:F2},{outward.y:F2}):");
+            float slope = endSlope * sign;
+            why?.Append($" {lanes.Count} markings, outward ({outward.x:F2},{outward.y:F2})" +
+                (MedianLineEnds.RoadEnd(slope, 1f, center ? median.HalfWidth + CenterReach : median.HalfWidth) != 0f
+                    ? $", end cut {slope:F2} m along per m across" : "") + ":");
             foreach (var lane in lanes)
             {
                 if (!IsVisibleMarking(entities, lane)) continue;
@@ -178,6 +199,7 @@ namespace ConditionalMedians2
                 float ez = math.dot(e, across);
                 float bz = math.dot(b, across);
                 float reach = math.dot(e, outward);
+                float roadEnd = MedianLineEnds.RoadEnd(slope, ez, MedianLineEnds.SquareWidth(center, median.HalfWidth, ez));
                 string rejected =
                     // A painted median's line on or beside its axis; a divider's
                     // edge line beside it on one side. Either running along the
@@ -187,25 +209,27 @@ namespace ConditionalMedians2
                     math.abs(ez) < median.HalfWidth * 0.5f || math.abs(ez) > median.HalfWidth + MaximumOffset ? "offset" : null;
                 rejected = rejected ??
                     (math.abs(ez - bz) > 0.3f ? "not parallel" :
-                    // Ending at or before the junction mouth, coming from this approach.
-                    // A road end the game cut on a slant (up to 45 degrees, as
-                    // MedianRibbon allows) ends a line beside the median further
-                    // into the junction, by as much as the line lies off the middle.
-                    reach < -1f - math.abs(ez) || reach > MaximumGap ? "ends elsewhere" :
+                    // Ending at the road's end or a little before it, coming from
+                    // this approach. On a road end the game cut on a slant that is
+                    // further in on one side of the median and further out on
+                    // the other.
+                    !MedianLineEnds.EndsAtRoadEnd(reach, ez, roadEnd) ? "ends elsewhere" :
                     math.dot(b, outward) - reach < 1f ? "points away" : null);
-                if (math.abs(reach) < 8f)
-                    why?.Append($" {lane.Index} end ({reach:F2},{ez:F2}) back {bz:F2} {rejected ?? "kept"};");
+                if (math.abs(reach - roadEnd) < 8f)
+                    why?.Append($" {lane.Index} end ({reach:F2},{ez:F2}) back {bz:F2}" +
+                        (roadEnd != 0f ? $" road end {roadEnd:F2}" : "") + $" {rejected ?? "kept"};");
                 if (rejected != null) continue;
                 // A center line on the axis counts as the left one, so both
                 // approaches agree on it whatever side of zero it reads.
                 int side = center && math.abs(ez) <= CenterTolerance ? 0 : ez > 0f ? 0 : 1;
-                // A line ending at a square mouth comes first; one further in
-                // only stands in where the end is cut on a slant.
+                // A line ending at the road's end, or before it, comes first;
+                // one that ends further in only stands in for it. Within each,
+                // the line that ends furthest in.
                 if (has[side])
                 {
-                    bool square = reach >= -1f;
-                    bool foundSquare = found[side].Reach >= -1f;
-                    if (foundSquare != square ? foundSquare : found[side].Reach <= reach) continue;
+                    bool atEnd = MedianLineEnds.AtOrBefore(reach, roadEnd);
+                    bool foundAtEnd = MedianLineEnds.AtOrBefore(found[side].Reach, found[side].RoadEnd);
+                    if (foundAtEnd != atEnd ? foundAtEnd : found[side].Reach - found[side].RoadEnd <= reach - roadEnd) continue;
                 }
                 found[side] = new Source
                 {
@@ -214,6 +238,7 @@ namespace ConditionalMedians2
                     End = end,
                     Inward = endAtD ? MathUtils.EndTangent(bezier) : -MathUtils.StartTangent(bezier),
                     Reach = reach,
+                    RoadEnd = roadEnd,
                     Mouth = mouth,
                     Outward = outward,
                     Across = across,
@@ -257,9 +282,11 @@ namespace ConditionalMedians2
                 float u = math.abs(zd - za) > 0.01f ? (source.Lateral - za) / (zd - za) : 0.5f;
                 float station = math.dot(math.lerp(a, d, u), source.Outward);
                 // In front of the line's end (within Curbside's zero setback), toward
-                // the junction, and not inside it. Beside a road end cut on a slant
-                // the line ends further in, and its bar with it.
-                float floor = source.Reach < -1f ? source.Reach - 1f : -1f;
+                // the junction, and not inside it: measured from where the road's
+                // end crosses the line, which a slanted end moves along the road,
+                // or from a line that ends further in, with its bar.
+                float behind = source.Reach - source.RoadEnd;
+                float floor = source.RoadEnd + (behind < -1f ? behind - 1f : -1f);
                 if (station < floor || station > source.Reach + EndTolerance) continue;
                 // Curbside cuts its line at the farthest such bar, wherever it lies across
                 // the road; its gap is measured from there.
@@ -925,9 +952,11 @@ namespace ConditionalMedians2
             if (roads)
             {
                 why?.Append($"road {placement.FirstRoad.Index}:");
-                MedianLines.FindSources(EntityManager, Owned(placement.FirstRoad), firstSign, firstOutward, median, first, hasFirst, why);
+                MedianLines.FindSources(EntityManager, Owned(placement.FirstRoad), firstSign, firstOutward,
+                    MedianLines.EndSlope(EntityManager, placement.FirstRoad, node, firstOutward), median, first, hasFirst, why);
                 why?.Append($" | road {placement.SecondRoad.Index}:");
-                MedianLines.FindSources(EntityManager, Owned(placement.SecondRoad), secondSign, secondOutward, median, second, hasSecond, why);
+                MedianLines.FindSources(EntityManager, Owned(placement.SecondRoad), secondSign, secondOutward,
+                    MedianLines.EndSlope(EntityManager, placement.SecondRoad, node, secondOutward), median, second, hasSecond, why);
                 // The stop bars the lines meet, on the approach or on the junction.
                 why?.Append(" | stops:");
                 for (int side = 0; side < 2; side++)
