@@ -11,6 +11,7 @@
     <Compile Include="../Source/MedianRenderRails.cs" Link="MedianRenderRails.cs" />
     <Compile Include="../Source/NativeCurbFit.cs" Link="NativeCurbFit.cs" />
     <Compile Include="../Source/NodeSurface.cs" Link="NodeSurface.cs" />
+    <Compile Include="../Source/MedianLineEnds.cs" Link="MedianLineEnds.cs" />
     <Reference Include="Colossal.Mathematics" HintPath="$(GameManaged)\Colossal.Mathematics.dll" />
     <Reference Include="Colossal.Core" HintPath="$(GameManaged)\Colossal.Core.dll" />
     <Reference Include="Unity.Mathematics" HintPath="$(GameManaged)\Unity.Mathematics.dll" />
