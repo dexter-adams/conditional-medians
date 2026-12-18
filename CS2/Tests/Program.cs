@@ -187,8 +187,9 @@ CheckSlanted();
 CheckSteepSlant();
 CheckUnevenHalf();
 CheckLineEnds();
+CheckLaneDrop();
 
-Console.WriteLine("Five geometry fixtures, the two logged Finchale junctions, their through-lane strips and the rejection/clearance checks passed.");
+Console.WriteLine("Five geometry fixtures, the two logged junctions, their through-lane strips and the rejection/clearance checks passed.");
 
 static void CheckRibbon(string name, Bezier4x3 guide, float halfWidth, float roadHalfWidth, float cornerFlare)
 {
@@ -1160,6 +1161,190 @@ static void CheckLineEnds()
     Console.WriteLine($"{name}: both lines beside the ramp junction's slanted end ({slope:F2} m along per m across) and " +
         "the other slanted junction's are taken, square ends keep the old window");
 }
+
+// A closed junction where a Road Builder road with a 5 m divider drops a lane
+// at a plain node (2.3.4 log, game 1.7.0f1). The first approach is 23.5 m wide
+// with the divider 0.25 m left of its middle; its divider is median-flagged,
+// so its closed composition keeps the game's markers. The second is 20.5 m
+// wide with the divider 1.75 m right of its middle; its divider is named for
+// a side, so its closed composition gets the mod's (PlainMarkers): on the left
+// a sidewalk's curb, and on the right, across from the first road's left,
+// lanes only, none with markers of their own. 2.3.4 left that side
+// (0,1,1,1). The game read it as an outer band of no width, collapsed the
+// first road's outer band to match (TL.x = TL.y) and, against the second
+// road's band of no width, moved the first road's outer marker onto its next
+// one, so the second road's outer target fell on its next target
+// (TR.w = TR.z): both outer pavement edges
+// left the junction's outline toward the node, and a wedge-shaped gap opened
+// beside the dropped lane.
+static void CheckLaneDrop()
+{
+    const string name = "lane drop junction";
+    float4 firstLeft = new float4(0f, 0.326241f, 0.652482f, 0.978723f);
+    float4 firstRight = new float4(-0.021277f, 0.702128f, 0.736170f, 1f);
+    float4 oldSecondLeft = new float4(0f, 0.302439f, 0.341463f, 1f);
+    float4 oldSecondRight = new float4(0f, 1f, 1f, 1f);
+    // Each road's halves from its own middle, where the game joins them.
+    const float firstHalf = 11.75f, secondHalf = 10.25f;
+    Check(Near(GameSyncTarget(firstHalf, secondHalf, firstLeft, 1f - oldSecondRight.wzyx, false), new float4(0.17424f, 0.17424f, 0.34848f, 0.98864f), 0.0001f) &&
+        Near(GameSyncTarget(firstHalf, secondHalf, firstRight, 1f - oldSecondLeft.wzyx, true), new float4(0f, 0.68182f, 0.71818f, 1f), 0.0001f) &&
+        Near(GameSyncTarget(secondHalf, firstHalf, oldSecondLeft, 1f - firstRight.wzyx, false), new float4(0f, 0.28182f, 0.31818f, 1f), 0.0001f) &&
+        Near(GameSyncTarget(secondHalf, firstHalf, oldSecondRight, 1f - firstLeft.wzyx, true), new float4(0.01136f, 0.65152f, 0.82576f, 0.82576f), 0.0001f),
+        $"{name}: the game's targets from the 2.3.4 markers are the logged ones");
+
+    // The second composition's markers as PlainMarkers gathers them: the
+    // sidewalk's curb 6.75 m and 7.15 m left of the middle, nothing on the right.
+    // PlainMarkers' own loop (its piece filters, Invert, the piece offset) needs
+    // the game's entities and is not run here; it reads its markers only
+    // through SyncMarkers.Read.
+    var plain = new SyncMarkers(20.5f, 0f);
+    plain.Add(-6.75f, false);
+    plain.Add(-7.15f, false);
+    plain.Read(out var secondLeft, out var secondRight);
+    Check(Near(secondLeft, oldSecondLeft, 0.000001f), $"{name}: the side with a curb keeps its markers");
+    Check(Near(secondRight, new float4(0f, 1f / 3f, 2f / 3f, 1f), 0.000001f),
+        $"{name}: the side with no markers of its own gets the game's evenly spaced ones");
+    float4 left = firstLeft, right = firstRight;
+    SyncMarkers.Complete(ref left, ref right);
+    Check(math.all(left == firstLeft) && math.all(right == firstRight), $"{name}: completing the game's own markers changes nothing");
+    SyncMarkers.Complete(ref secondLeft, ref secondRight);
+    Check(Near(secondRight, new float4(0f, 1f / 3f, 2f / 3f, 1f), 0.000001f), $"{name}: completing completed markers changes nothing");
+
+    // The rails on that side as logged: the first road's left half and the
+    // second road's right half. The outer rails are the game's. The inner
+    // rails are the fit's, along the divider's center; the game's ended at
+    // the road's middle.
+    var firstOuter = C(2304.195f, 385.1949f, 1618.923f, 2316.696f, 385.2262f, 1618.925f,
+        2329.179f, 385.212f, 1618.176f, 2341.657f, 385.1971f, 1617.427f);
+    var firstInner = C(2304.197f, 385.1949f, 1607.423f, 2316.681f, 385.2261f, 1607.37f,
+        2329.168f, 385.212f, 1607.406f, 2341.657f, 385.1972f, 1607.403f);
+    float3 firstNativeJoin = new float3(2341.657f, 385.1971f, 1606.427f);
+    var secondOuter = C(2379.118f, 385.1949f, 1615.928f, 2366.618f, 385.1667f, 1615.928f,
+        2354.135f, 385.1823f, 1616.677f, 2341.657f, 385.1972f, 1617.427f);
+    var secondInner = C(2379.119f, 385.1949f, 1607.428f, 2366.636f, 385.1667f, 1607.439f,
+        2354.147f, 385.1823f, 1607.33f, 2341.657f, 385.1972f, 1607.403f);
+    float3 secondNativeJoin = new float3(2341.657f, 385.1972f, 1606.427f);
+    // The divider's half width times its marker scale, and the seam targets, as logged.
+    const float curb = 2.10004f * 1.19046f;
+    const float seam = 0.75f;
+
+    // Both halves as AlignMedianSystem.ReadRoad and ApplyFits lay them from
+    // the second composition's markers (SyncMarkers.AtDivider, Curb, Project
+    // and LeftTargets/RightTargets).
+    void Fit(float4 secondLeftMarkers, float4 secondRightMarkers, out float4 firstOffsets, out float4 firstTargets,
+        out float4 secondOffsets, out float4 secondTargets)
+    {
+        float4 l1 = firstLeft, r1 = firstRight, l2 = secondLeftMarkers, r2 = secondRightMarkers;
+        SyncMarkers.AtDivider(ref l1, ref r1, 23.5f, 0f, -0.25f);
+        SyncMarkers.AtDivider(ref l2, ref r2, 20.5f, 0f, 1.75f);
+        SyncMarkers.Curb(l1, r1, curb / new float2(11.5f, 12f), out firstOffsets, out _);
+        SyncMarkers.Curb(l2, r2, curb / new float2(12f, 8.5f), out _, out secondOffsets);
+        firstTargets = SyncMarkers.LeftTargets(SyncMarkers.Project(
+            GameSyncTarget(firstHalf, secondHalf, firstLeft, 1f - secondRightMarkers.wzyx, false),
+            firstOuter.d, firstNativeJoin, firstInner.d), seam, firstOffsets);
+        secondTargets = SyncMarkers.RightTargets(SyncMarkers.Project(
+            1f - GameSyncTarget(secondHalf, firstHalf, secondRightMarkers, 1f - firstLeft.wzyx, true),
+            secondOuter.d, secondNativeJoin, secondInner.d), seam, secondOffsets);
+    }
+
+    // How far the outer edge, the lane edges and the divider's pavement edge
+    // lie inside the junction's outline at a point along the halves. The
+    // first half runs from its outer edge (0) to the divider (1), the second
+    // from the divider (0) to its outer edge (1). Its outer edge is taken just
+    // short of 1, as its mesh lies: at 1 exactly the game's shader and
+    // Unity.Mathematics differ on the band of no width.
+    float[] Inside(float t, float4 offsets, float4 targets, bool second)
+    {
+        float[] shares = second
+            ? new[] { 0.9999f, 0.64706f, offsets.x }
+            : new[] { 0f, 0.26087f, 0.52174f, offsets.w };
+        var outer = second ? secondOuter : firstOuter;
+        var result = new float[shares.Length];
+        for (int i = 0; i < shares.Length; i++)
+        {
+            var line = second
+                ? NodeSurface.Curve(secondInner, secondOuter, shares[i], offsets, targets, out _)
+                : NodeSurface.Curve(firstOuter, firstInner, shares[i], offsets, targets, out _);
+            result[i] = math.distance(MathUtils.Position(line, t).xz, MathUtils.Position(outer, t).xz);
+        }
+        return result;
+    }
+
+    // With 2.3.4's markers the fit gives the logged offsets and targets, and
+    // both outer edges lie well inside the outline at the node.
+    Fit(oldSecondLeft, oldSecondRight, out var firstOffsets, out var firstTargets, out var secondOffsets, out var secondTargets);
+    Check(Near(firstOffsets, new float4(0f, 0.33333f, 0.66667f, 0.78261f), 0.0001f) &&
+        Near(secondOffsets, new float4(0.29412f, 1f, 1f, 1f), 0.0001f) &&
+        Near(firstTargets, new float4(0.19122f, 0.19122f, 0.38244f, 0.75f), 0.0002f) &&
+        Near(secondTargets, new float4(0.25f, 0.61755f, 0.80878f, 0.80878f), 0.0002f),
+        $"{name}: the 2.3.4 markers give the logged fit");
+    float oldFirst = Inside(1f, firstOffsets, firstTargets, false)[0];
+    float oldSecond = Inside(1f, secondOffsets, secondTargets, true)[0];
+    Check(oldFirst > 1.5f && oldSecond > 3f,
+        $"{name}: with the 2.3.4 markers the outer edges end {oldFirst:F2} m and {oldSecond:F2} m inside the outline");
+
+    // With the completed markers both outer edges follow the outline from the
+    // mouths to the node, the lane edges keep their order across each half,
+    // and the halves meet at the divider's pavement edge.
+    Fit(secondLeft, secondRight, out firstOffsets, out firstTargets, out secondOffsets, out secondTargets);
+    Check(firstTargets.x == 0f && secondTargets.w == 1f, $"{name}: the outer targets stay on the outer rails");
+    Check(Near(firstTargets, new float4(0f, 0.36166f, 0.72331f, 0.75f), 0.0002f)
+        && Near(secondTargets, new float4(0.25f, 0.25f, 0.63834f, 1f), 0.0002f),
+        $"{name}: the completed markers give the fit the junction logged in the game with 2.3.5");
+    foreach (float t in new[] { 0f, 0.25f, 0.5f, 0.75f, 1f })
+    {
+        float[] first = Inside(t, firstOffsets, firstTargets, false);
+        float[] second = Inside(t, secondOffsets, secondTargets, true);
+        Check(first[0] < 0.01f && second[0] < 0.01f,
+            $"{name}: at {t:F2} along the halves their outer edges lie {first[0]:F3} m and {second[0]:F3} m inside the outline");
+        for (int i = 1; i < first.Length; i++) Check(first[i] > first[i - 1] + 0.1f, $"{name}: the first half's lanes fold at {t:F2}");
+        for (int i = 1; i < second.Length; i++) Check(second[i] > second[i - 1] + 0.1f, $"{name}: the second half's lanes fold at {t:F2}");
+        if (t == 1f)
+            Check(math.abs(first[first.Length - 1] - second[second.Length - 1]) < 0.01f,
+                $"{name}: the halves meet at the divider's pavement edge ({first[first.Length - 1]:F3} m and {second[second.Length - 1]:F3} m in)");
+    }
+    Console.WriteLine($"{name}: the side with no markers of its own gets the game's, and both outer edges follow the " +
+        $"outline to the node (2.3.4 left them {oldFirst:F2} m and {oldSecond:F2} m inside)");
+}
+
+// GeometrySystem.CalculateVertexSyncTarget (game 1.7.0f1) at a node of two
+// roads, halfway between them: the targets of one side of a road from its
+// markers (a) and those of the road across the junction (b, mirrored: 1 minus
+// its other side's markers, reversed). The game also moves the outer rail for
+// an outer marker off the edge; these markers have none.
+static float4 GameSyncTarget(float startDistance, float endDistance, float4 a, float4 b, bool isRight)
+{
+    float middle = (startDistance + endDistance) * 0.5f;
+    float2 outer;
+    if (isRight)
+    {
+        outer = 1f - new float2(a.w, b.w);
+        middle -= (outer.y * endDistance - outer.x * startDistance) * 0.5f;
+        a = math.saturate(1f - (1f - a - outer.x) / (1f - outer.x));
+        b = math.saturate(1f - (1f - b - outer.y) / (1f - outer.y));
+    }
+    else
+    {
+        outer = new float2(a.x, b.x);
+        middle -= (outer.y * endDistance - outer.x * startDistance) * 0.5f;
+        a = math.saturate((a - outer.x) / (1f - outer.x));
+        b = math.saturate((b - outer.y) / (1f - outer.y));
+    }
+    float shift = outer.x * startDistance / math.max(0.01f, middle);
+    startDistance -= outer.x * startDistance;
+    endDistance -= outer.y * endDistance;
+    // A band of no width on one road collapses the matching band on the other.
+    float4 ends = new float4(a.xw, b.xw);
+    float4 inner = new float4(a.yz, b.yz);
+    ends = math.select(ends, inner, (ends == inner).zwxy);
+    a.xw = ends.xy;
+    b.xw = ends.zw;
+    float width = math.lerp(startDistance, endDistance, 0.5f);
+    float4 target = math.select(a, math.lerp(a * startDistance, b * endDistance, 0.5f) / width, width >= float.Epsilon);
+    return isRight ? math.saturate(1f - shift - (1f - target) * (1f - shift)) : math.saturate(shift + target * (1f - shift));
+}
+
+static bool Near(float4 value, float4 expected, float tolerance) => math.all(math.abs(value - expected) <= tolerance);
 
 // Mouths of a ribbon along an arc that starts at the origin heading +z and
 // turns left with this radius (0: straight), on a grade, flat across. The
