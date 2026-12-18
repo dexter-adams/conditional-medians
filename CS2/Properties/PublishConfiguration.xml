@@ -73,10 +73,10 @@ Source code for this release is available on [GitHub](https://github.com/dexter-
 	<Tag Value="Code Mod" />
 	<ForumLink Value="https://forum.paradoxplaza.com/forum/threads/conditional-medians-discussion-feedback.1952486/" />
 	<!--Keep in step with CS2\UI\mod.json and CS2\Source\AssemblyInfo.cs.-->
-	<ModVersion Value="2.3.4" />
+	<ModVersion Value="2.3.5" />
 	<GameVersion Value="1.7.*" />
 	<!--Publish ignores ChangeLog; NewVersion and Update require it. Write this version's changes before each NewVersion.-->
-	<ChangeLog Value="Where a ramp leaves or joins a divided road almost alongside it, the game can cut the road's end steeply across the median at the junction, so one curb ends far further along the road than the other. A closed median at such a junction was not drawn once that cut passed 45 degrees, or a smaller angle where the junction is short; it is now drawn up to about 72 degrees where the road runs straight, as far as the junction is long enough for the median to straighten out smoothly. The lines beside the median now continue on both sides of such a slanted road end; before, the line on the side where the road ends further back could be left out. Tested in the game at a 24 m Road Builder road with a one-lane ramp leaving it at 0.2 degrees, where the game cut the road's end beside the ramp at 68 degrees. Built for game version 1.7.0f1." />
+	<ChangeLog Value="Where a divided Road Builder road with its divider beside the road's middle has a side without a sidewalk, a closed median could leave a gap in the pavement on that side where the road meets another road type, for example where it drops a lane at a plain node: the junction's pavement stopped short of the outer edge on both roads (by up to almost 4 m at the reported junction), leaving a long wedge-shaped hole beside the road's edge. The mod now sets up such a side as the game itself does for a side without a sidewalk, and the pavement reaches the outer edge again (tested in the game at the reported junction). Built for game version 1.7.0f1." />
 	<ExternalLink Type="GitHub" Url="https://github.com/dexter-adams/conditional-medians" />
 	<!--AI disclosure (ModPublisher in game 1.6.4): a free-text Disclosure of at most 1000 characters, which
 	    publish.ps1 requires before the first Publish. AiTag elements are matched against the AI-disclosure
