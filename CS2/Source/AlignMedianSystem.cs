@@ -364,8 +364,10 @@ namespace ConditionalMedians2
             // the divider's skirt toward the center of the junction.
             float aScale = MarkerScaleFor(first, aLeft, aRight);
             float bScale = MarkerScaleFor(second, bRight, bLeft);
-            CurbMarkers(first.NodeData, aOffsets * aScale, out var aSyncLeft, out var aSyncRight);
-            CurbMarkers(second.NodeData, bOffsets * bScale, out var bSyncLeft, out var bSyncRight);
+            SyncMarkers.Curb(first.NodeData.m_SyncVertexOffsetsLeft, first.NodeData.m_SyncVertexOffsetsRight,
+                aOffsets * aScale, out var aSyncLeft, out var aSyncRight);
+            SyncMarkers.Curb(second.NodeData.m_SyncVertexOffsetsLeft, second.NodeData.m_SyncVertexOffsetsRight,
+                bOffsets * bScale, out var bSyncLeft, out var bSyncRight);
             first.SyncLeft = aSyncLeft;
             first.SyncRight = aSyncRight;
             second.SyncLeft = bSyncLeft;
@@ -748,11 +750,8 @@ namespace ConditionalMedians2
                     }
                     // Each marker keeps its place across the road, measured in
                     // the two halves that meet at the divider.
-                    float2 own = data.m_Width * 0.5f + new float2(data.m_MiddleOffset, -data.m_MiddleOffset);
-                    float4 leftAt = (data.m_SyncVertexOffsetsLeft - 1f) * own.x + data.m_MiddleOffset;
-                    float4 rightAt = data.m_SyncVertexOffsetsRight * own.y + data.m_MiddleOffset;
-                    data.m_SyncVertexOffsetsLeft = math.saturate(1f + (leftAt - offset) / nodeWidths.x);
-                    data.m_SyncVertexOffsetsRight = math.saturate((rightAt - offset) / nodeWidths.y);
+                    SyncMarkers.AtDivider(ref data.m_SyncVertexOffsetsLeft, ref data.m_SyncVertexOffsetsRight,
+                        data.m_Width, data.m_MiddleOffset, offset);
                     data.m_MiddleOffset = offset;
                     // The fit takes each inner rail's start as the middle of the
                     // road at its mouth. Here that is the divider's center.
@@ -891,18 +890,6 @@ namespace ConditionalMedians2
         private static float MarkerScaleFor(Approach approach, NativeCurbFit left, NativeCurbFit right) =>
             math.max(left.SeamFraction, right.SeamFraction) * approach.MarkerScale < 0.98f ? approach.MarkerScale : 1f;
 
-        private static void CurbMarkers(NetCompositionData data, float2 fractions, out float4 left, out float4 right)
-        {
-            // The game treats markers closer than this as one marker.
-            const float snap = 0.00001f;
-            float leftMarker = 1f - fractions.x;
-            float rightMarker = fractions.y;
-            left = math.select(data.m_SyncVertexOffsetsLeft, leftMarker, data.m_SyncVertexOffsetsLeft > leftMarker - snap);
-            right = math.select(data.m_SyncVertexOffsetsRight, rightMarker, data.m_SyncVertexOffsetsRight < rightMarker + snap);
-            left.w = leftMarker;
-            right.x = rightMarker;
-        }
-
         // Only the markers are written: the composition keeps the rest.
         private void StoreCurbMarkers(Entity composition, float4 left, float4 right)
         {
@@ -920,12 +907,14 @@ namespace ConditionalMedians2
         // the game then pairs them with the outer markers of the road across
         // the junction: the pavement between them is pulled into a wedge.
         // Without the divider's, each side keeps the markers of its outer
-        // edge, as at an open junction. Returns false if nothing changes.
+        // edge, as at an open junction, and a side with none of its own gets
+        // the game's evenly spaced ones (SyncMarkers.Complete). Returns false
+        // if nothing changes.
         private bool PlainMarkers(Entity composition, NetCompositionData data, out float4 left, out float4 right)
         {
-            left = new float4(0f, 0f, 0f, 1f);
-            right = new float4(0f, 1f, 1f, 1f);
-            float2 widths = data.m_Width * 0.5f + new float2(data.m_MiddleOffset, -data.m_MiddleOffset);
+            left = data.m_SyncVertexOffsetsLeft;
+            right = data.m_SyncVertexOffsetsRight;
+            var markers = new SyncMarkers(data.m_Width, data.m_MiddleOffset);
             foreach (var piece in EntityManager.GetBuffer<NetCompositionPiece>(composition, true))
             {
                 if ((piece.m_SectionFlags & (NetSectionFlags.Underground | NetSectionFlags.Overhead)) != 0) continue;
@@ -940,23 +929,10 @@ namespace ConditionalMedians2
                 {
                     float offset = match.m_Offsets[i];
                     if (math.isnan(offset)) break;
-                    float across = (invert ? -offset : offset) + piece.m_Offset.x;
-                    if (rightSide)
-                    {
-                        float marker = (across - data.m_MiddleOffset) / widths.y;
-                        if (right.z != 1f) right.w = marker;
-                        else if (right.y != 1f) right.z = marker;
-                        else right.y = marker;
-                    }
-                    else
-                    {
-                        float marker = (across - data.m_MiddleOffset) / widths.x + 1f;
-                        if (left.y != 0f) left.x = marker;
-                        else if (left.z != 0f) left.y = marker;
-                        else left.z = marker;
-                    }
+                    markers.Add((invert ? -offset : offset) + piece.m_Offset.x, rightSide);
                 }
             }
+            markers.Read(out left, out right);
             return math.any(left != data.m_SyncVertexOffsetsLeft) || math.any(right != data.m_SyncVertexOffsetsRight);
         }
 
@@ -977,9 +953,9 @@ namespace ConditionalMedians2
         private static void ApplyFits(ref EdgeNodeGeometry geometry, ref EdgeNodeGeometry street,
             NativeCurbFit left, NativeCurbFit right, float markerScale, float4 offsetsLeft, float4 offsetsRight)
         {
-            float4 leftTargets = ProjectTargets(geometry.m_SyncVertexTargetsLeft,
+            float4 leftTargets = SyncMarkers.Project(geometry.m_SyncVertexTargetsLeft,
                 geometry.m_Left.m_Left.d, geometry.m_Left.m_Right.d, left.Inner.d);
-            float4 rightTargets = ProjectTargets(1f - geometry.m_SyncVertexTargetsRight,
+            float4 rightTargets = SyncMarkers.Project(1f - geometry.m_SyncVertexTargetsRight,
                 geometry.m_Right.m_Right.d, geometry.m_Right.m_Left.d, right.Inner.d);
 
             // Side streets end at the curb face and keep their targets relative to it.
@@ -992,13 +968,8 @@ namespace ConditionalMedians2
 
             float leftMarker = 1f - left.MarkerSeamFraction(markerScale);
             float rightMarker = 1f - right.MarkerSeamFraction(markerScale);
-            // A lane marker that shares the divider marker's offset shares its target.
-            geometry.m_SyncVertexTargetsLeft = math.select(math.min(leftMarker, leftTargets), leftMarker,
-                offsetsLeft >= offsetsLeft.w);
-            geometry.m_SyncVertexTargetsRight = math.select(1f - math.min(rightMarker, rightTargets), 1f - rightMarker,
-                offsetsRight <= offsetsRight.x);
-            geometry.m_SyncVertexTargetsLeft.w = leftMarker;
-            geometry.m_SyncVertexTargetsRight.x = 1f - rightMarker;
+            geometry.m_SyncVertexTargetsLeft = SyncMarkers.LeftTargets(leftTargets, leftMarker, offsetsLeft);
+            geometry.m_SyncVertexTargetsRight = SyncMarkers.RightTargets(rightTargets, rightMarker, offsetsRight);
             geometry.m_Left.m_Right = left.Inner;
             geometry.m_Right.m_Left = right.Inner;
             geometry.m_Left.m_Length.y = MathUtils.Length(left.Inner);
@@ -1625,13 +1596,6 @@ namespace ConditionalMedians2
                 $"first left {MedianDiagnostics.V(a.m_Left.m_Left.d)} first right {MedianDiagnostics.V(a.m_Right.m_Right.d)} " +
                 $"second left {MedianDiagnostics.V(b.m_Left.m_Left.d)} second right {MedianDiagnostics.V(b.m_Right.m_Right.d)} | " +
                 $"read {MedianDiagnostics.G(read)} | joined {MedianDiagnostics.G(joined)}");
-        }
-
-        private static float4 ProjectTargets(float4 targets, float3 corner, float3 oldJoin, float3 newJoin)
-        {
-            float2 direction = (newJoin - corner).xz;
-            float ratio = math.dot((oldJoin - corner).xz, direction) / math.max(0.0001f, math.lengthsq(direction));
-            return math.saturate(targets * ratio);
         }
 
         private bool ReadApproach(Entity node, Entity edge, out bool starts, out EdgeNodeGeometry geometry)
