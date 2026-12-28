@@ -10,20 +10,21 @@ On a road with a painted center line instead of a built median, closing the junc
 
 **What it does**
 - Draws the road's own median through the junction, with its curbs and surface.
-- On a road with a painted center line, continues the line through the junction in the same colour and style instead. Nothing is built.
-- Takes every car turn that crosses the closed median out of the route network. The game's turn signs only make a turn more expensive, so vehicles would otherwise still take it now and then. Vehicles planning such a turn find another route; a vehicle already in the turn finishes it.
+- On a road with a painted center line, continues the line through the junction in the same color and style instead. Nothing is built.
+- Takes every car turn that crosses the closed median out of the route network, whether or not turn signs or Traffic's lane connector forbid it, so it also works where they cannot, such as at a park path's exit. The game's turn signs only make a turn more expensive, so vehicles would otherwise still take it now and then. Vehicles planning such a turn find another route; a vehicle already in the turn finishes it.
+- Hides the tire marks of the removed turns and the road markings the junction drew across the median. Reopening shows them again.
 - Keeps the crosswalks across the divided road, one on each carriageway, ending at the median. With traffic lights, pedestrians keep their crossing phase.
-- Continues the lines beside the median through the junction in the same colour and style, where the approaches have them (The Curbside Mod draws them).
+- Continues the lines beside the median through the junction in the same color and style, where the approaches have them (The Curbside Mod draws them).
+- Continues a row of trees on the median through the junction, where both approaches have one. The new trees copy the kind and age of the nearest tree on their side and stand at about the road's spacing. No tree is planted on a footpath across the median or beside a pole, sign or lamp.
 - At a T-junction whose side street is a divided road too, the through road's median closes and the side street keeps its own median end.
 - On a Road Builder road with more lanes on one side than the other, fills the lane-wide strip the game leaves out of the pavement beside the median at the nodes between its segments, closed or not. On a bridge that strip is a slit through the deck.
 - Reopening gives the junction back as it was.
 
 **How to use**
-1. Forbid every movement across the median or center line first: the turns in and out across it (left turns with right-hand traffic, right turns with left-hand traffic) and, at a crossroads, straight ahead from the side streets. Use the game's turn signs or Traffic's lane connector. The tool draws the movements still allowed in red. Rules made with Traffic's lane connector last only while Traffic is loaded, and a road upgrade can reset them; the game's turn signs need no other mod.
-2. Click the round blue median button in the top-left row of mod buttons, or press F8.
-3. Point at a junction. Blue: it can be closed. Orange: it is closed (click to reopen). Red: it cannot be closed yet, and the panel says why. Grey: there is nothing to close, or a painted road there does not qualify (the panel says why). Left-click to close or reopen; right-click or F8 leaves the tool.
+1. Click the round blue median button in the top-left row of mod buttons, or press F8.
+2. Point at a junction. Blue: it can be closed. Pink lines: movements across the median or center line that are still allowed (the turns in and out across it, and at a crossroads straight ahead from the side streets); a click asks whether to close the median and remove them, and reopening gives them back. Orange: it is closed (click to reopen). Red: it cannot be closed, and the panel says why. Grey: there is nothing to close, or a painted road there does not qualify (the panel says why). Left-click to close or reopen; right-click or F8 leaves the tool.
 
-A newly closed median is drawn once the vehicles already in a crossing turn have left the junction (at most about 30 seconds of game time).
+Movements already forbidden with the game's turn signs or Traffic's lane connector are removed without asking. A newly closed median is drawn once the vehicles already in a crossing turn have left the junction (at most about 30 seconds of game time).
 
 **Supported**
 - Junctions where the two approaches of the divided road have built medians of the same width, on one road type or on two (a highway that gains a lane at an exit, or a segment with transit stops), including gently curved roads and the game's grass and tree upgrades (give both segments the same upgrade). Road Builder medians up to its widest, 5 m.
@@ -36,7 +37,7 @@ A newly closed median is drawn once the vehicles already in a crossing turn have
 - Tested with Traffic, Traffic Tool Essentials, Road Builder, Driveway Entries and The Curbside Mod loaded, and with this mod alone. Built medians were tested with the grass and tree upgrades, a 5 m Road Builder median and a divided side street that leaves the junction as a bridge. Painted medians were tested with The Curbside Mod's double center line, the game's own single center line without The Curbside Mod, a Road Builder road, 2 m and 4 m painted strips built with Road Builder (with The Curbside Mod's lines along them), a curve of about 40 m radius and a crossroads. Built and painted medians were both tested with left-hand traffic, and with a road built onto a closed junction's approach. Built medians were also tested on an elevated Road Builder highway whose 5 m median sits beside the road's middle: at two loop-ramp junctions, at a ramp junction where one approach has transit stops, and at the nodes between its segments; on a Road Builder road built from a city road with its 5 m median beside the middle, at an on-ramp junction where one approach is elevated; on a stock 24 m divided road, at a junction where a ramp merges beside it at about 9 degrees; and on a 24 m Road Builder road, at a junction where a one-lane ramp leaves it almost alongside and the game cuts the road's end beside the ramp steeply across the median.
 
 **Not supported**
-- Roundabouts, level crossings, tram or train tracks, paths joining the junction, tunnels and middle platforms.
+- Roundabouts, level crossings, tram or train tracks, paths joining the junction, tunnels and middle platforms. A park path that vehicles drive on counts as a road, not as a path.
 - Painted medians on elevated roads.
 - Crossroads where both roads are divided, crossroads of two painted roads of the same width, and junctions where more than four roads meet.
 - One-way roads, and roads with no line between their directions.
@@ -45,15 +46,16 @@ A newly closed median is drawn once the vehicles already in a crossing turn have
 **Saves**
 - Closures are saved with the city.
 - Changing the roads at a closed junction so that it no longer qualifies (for example building a divided road on the fourth arm of a T closed on a divided road) reopens it. Close it again once it qualifies. Replacing a closed junction's road with the other kind, divided for painted or painted for divided, also reopens it.
-- A new road on the fourth arm of a closed T keeps the closure when the new road is undivided or the closed road is painted, and its movements across the median are removed at once. A built median is not drawn until those movements are forbidden; a painted line stays drawn.
+- A new road on the fourth arm of a closed T keeps the closure when the new road is undivided or the closed road is painted, and its movements across the median are removed at once. The median or line stays drawn.
 - Building a road onto one of a closed junction's approaches further along (which cuts that road in two) keeps the closure: it follows the new piece of road.
 - A closure on roads that another mod provides, such as Road Builder, stays closed to traffic while the city is loaded without that mod, but nothing is drawn there; once the mod is back it is drawn again, also if the city was saved in between. If the junction does not qualify without the mod, it is released, and a city saved then keeps it open.
 - Removing this mod is safe: the city loads and the closed junctions are ordinary open junctions again. A city saved while the mod was removed keeps those junctions open when the mod is back. Bus lines that were re-routed around a closed median keep that route until the line is edited.
 - The removed turns are not saved; the game rebuilds its route network on every load and the mod removes them again.
+- The continued lines, the trees on a closed junction's median and the hidden tire marks and road markings are not saved either: the mod leaves them out of every save and puts them back after each load. A city loaded without the mod has none of those trees or lines, and the game draws the tire marks and markings again.
 
 **Known limits**
 - Where the road's own median does not fit between the through lanes, for example where the two approaches are sharply offset, the junction stays closed to traffic but keeps its regular road surface. The tool's panel says why.
-- If a turn across a closed median is allowed again (for example after Traffic is removed, or after a road upgrade resets Traffic's lane connections), the mod still keeps that turn out of the route network, but the median is not drawn and the panel shows "Closed to traffic, median not drawn". On a painted median the line stays drawn and the panel still says "Painted median closed". Forbid the turn again, preferably with the game's turn signs.
+- Where the two approaches of the divided road are out of line, a lane straight along the road can run over the median. The tool draws such a lane in red and does not close the junction while that lane is allowed. Remove it with Traffic's lane connector; the pink turns at that junction go with the closure.
 - A closed painted median stays closed to traffic if its center line is removed later or both sides of the road are replaced by a type without one. Nothing is drawn across the junction then, but the panel still says "Painted median closed"; reopen it with the tool.
 - Painted medians on Road Builder roads: both sides of a junction must be the same Road Builder road. A segment changed on its own in Road Builder becomes a road type of its own, and the panel then says the two sides are different road types; place the road with Road Builder's Place More instead. A built Road Builder median is drawn through the junction like a stock one where it fits between the lanes, as the first limit above describes.
 - While Traffic's Lane Connector Tool has a closed junction selected, the junction is shown with its opening; the median is drawn again when the tool is left.
@@ -69,14 +71,13 @@ Source code for this release is available on [GitHub](https://github.com/dexter-
 	<Screenshot Value="Properties/Screenshots/02-downtown.jpg" />
 	<Screenshot Value="Properties/Screenshots/03-tool-open.jpg" />
 	<Screenshot Value="Properties/Screenshots/04-tool-closed.jpg" />
-	<Screenshot Value="Properties/Screenshots/05-tool-blocked.jpg" />
 	<Tag Value="Code Mod" />
 	<ForumLink Value="https://forum.paradoxplaza.com/forum/threads/conditional-medians-discussion-feedback.1952486/" />
 	<!--Keep in step with CS2\UI\mod.json and CS2\Source\AssemblyInfo.cs.-->
-	<ModVersion Value="2.3.5" />
+	<ModVersion Value="2.4.0" />
 	<GameVersion Value="1.7.*" />
 	<!--Publish ignores ChangeLog; NewVersion and Update require it. Write this version's changes before each NewVersion.-->
-	<ChangeLog Value="Where a divided Road Builder road with its divider beside the road's middle has a side without a sidewalk, a closed median could leave a gap in the pavement on that side where the road meets another road type, for example where it drops a lane at a plain node: the junction's pavement stopped short of the outer edge on both roads (by up to almost 4 m at the reported junction), leaving a long wedge-shaped hole beside the road's edge. The mod now sets up such a side as the game itself does for a side without a sidewalk, and the pavement reaches the outer edge again (tested in the game at the reported junction). Built for game version 1.7.0f1." />
+	<ChangeLog Value="The tool no longer asks you to forbid the turns across a median first. Where permitted turns cross it, it draws them in pink, and a click asks whether to close the median and remove them; their tire marks and the road markings the junction drew across the median go with them, and reopening gives them back. This also works where the game's turn signs and Traffic's lane connector cannot remove a turn, such as where a park path meets a divided road. A closed median whose turns across it were allowed again (for example after a road upgrade reset Traffic's lane connections) is now drawn, as the turns stay removed. On a built median, a turn that runs onto the divider without reaching its middle is now removed too. A row of trees on the median now continues through a closed junction where both approaches have one. Junctions that are already closed get the hidden marks and the trees too. Built for game version 1.7.0f1." />
 	<ExternalLink Type="GitHub" Url="https://github.com/dexter-adams/conditional-medians" />
 	<!--AI disclosure (ModPublisher in game 1.6.4): a free-text Disclosure of at most 1000 characters, which
 	    publish.ps1 requires before the first Publish. AiTag elements are matched against the AI-disclosure
