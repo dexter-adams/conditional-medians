@@ -22,7 +22,7 @@ On a road with a painted center line instead of a built median, closing the junc
 
 **How to use**
 1. Click the round blue median button in the top-left row of mod buttons, or press F8.
-2. Point at a junction. Blue: it can be closed. Pink lines: movements across the median or center line that are still allowed (the turns in and out across it, and at a crossroads straight ahead from the side streets); a click asks whether to close the median and remove them, and reopening gives them back. Orange: it is closed (click to reopen). Red: it cannot be closed, and the panel says why. Grey: there is nothing to close, or a painted road there does not qualify (the panel says why). Left-click to close or reopen; right-click or F8 leaves the tool.
+2. Point at a junction. Blue: it can be closed. Pink lines: movements across the median or center line that are still allowed (the turns in and out across it, and at a crossroads straight ahead from the side streets); a click asks whether to close the median and remove them, and reopening gives them back. Orange: it is closed (click to reopen). Red: it cannot be closed, and the panel says why. Gray: there is nothing to close, or a painted road there does not qualify (the panel says why). Left-click to close or reopen; right-click or F8 leaves the tool.
 
 Movements already forbidden with the game's turn signs or Traffic's lane connector are removed without asking. A newly closed median is drawn once the vehicles already in a crossing turn have left the junction (at most about 30 seconds of game time).
 
@@ -71,13 +71,14 @@ Source code for this release is available on [GitHub](https://github.com/dexter-
 	<Screenshot Value="Properties/Screenshots/02-downtown.jpg" />
 	<Screenshot Value="Properties/Screenshots/03-tool-open.jpg" />
 	<Screenshot Value="Properties/Screenshots/04-tool-closed.jpg" />
+	<Screenshot Value="Properties/Screenshots/05-tool-blocked.jpg" />
 	<Tag Value="Code Mod" />
 	<ForumLink Value="https://forum.paradoxplaza.com/forum/threads/conditional-medians-discussion-feedback.1952486/" />
 	<!--Keep in step with CS2\UI\mod.json and CS2\Source\AssemblyInfo.cs.-->
-	<ModVersion Value="2.4.0" />
+	<ModVersion Value="2.4.1" />
 	<GameVersion Value="1.7.*" />
 	<!--Publish ignores ChangeLog; NewVersion and Update require it. Write this version's changes before each NewVersion.-->
-	<ChangeLog Value="The tool no longer asks you to forbid the turns across a median first. Where permitted turns cross it, it draws them in pink, and a click asks whether to close the median and remove them; their tire marks and the road markings the junction drew across the median go with them, and reopening gives them back. This also works where the game's turn signs and Traffic's lane connector cannot remove a turn, such as where a park path meets a divided road. A closed median whose turns across it were allowed again (for example after a road upgrade reset Traffic's lane connections) is now drawn, as the turns stay removed. On a built median, a turn that runs onto the divider without reaching its middle is now removed too. A row of trees on the median now continues through a closed junction where both approaches have one. Junctions that are already closed get the hidden marks and the trees too. Built for game version 1.7.0f1." />
+	<ChangeLog Value="Maintenance release: junctions close, draw and save as in 2.4.0. Tool text: where a lane straight through the junction runs over the median (red), the tool now names only Traffic's lane connector for removing it, as a turn sign leaves that lane in the route network. Where the reason is permanent (tracks, a roundabout, no car lanes), the tool's title is now 'Cannot close this junction', without 'yet'. For a divided road that bends, the refusal text now gives the limit as 11.5 degrees (the limit itself is unchanged). A few other panel texts were reworded. Under the hood: the mod no longer asks a vehicle to plan again while it has not left its building or is out of control in an accident. The mod now checks that a continued line still exists before reusing it (another mod may have removed it), and it reads a junction's road list from a copy while it fits the side streets. Built for game version 1.7.0f1." />
 	<ExternalLink Type="GitHub" Url="https://github.com/dexter-adams/conditional-medians" />
 	<!--AI disclosure (ModPublisher in game 1.6.4): a free-text Disclosure of at most 1000 characters, which
 	    publish.ps1 requires before the first Publish. AiTag elements are matched against the AI-disclosure
