@@ -6,7 +6,7 @@ A Cities: Skylines II mod that closes the opening in a divided road's built-in m
 
 ## In game
 
-Forbid the movements across the median first, with the game's turn signs or Traffic's lane connector. Then click the round blue median button in the top-left row of mod buttons, or press F8, and click the junction. Blue means it can be closed, orange that it is closed (click to reopen), and red that it cannot be closed yet; the panel says why.
+Click the round blue median button in the top-left row of mod buttons, or press F8, and click a junction. Blue means it can be closed, orange that it is closed (click to reopen), and red that it cannot be closed; the panel says why. Where turns across the median are still allowed, the tool draws them in pink, and a click asks before it closes the median and removes them. Turns already forbidden with the game's turn signs or Traffic's lane connector are removed without asking.
 
 ## Build
 
