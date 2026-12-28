@@ -13,6 +13,8 @@
     <Compile Include="../Source/NodeSurface.cs" Link="NodeSurface.cs" />
     <Compile Include="../Source/MedianLineEnds.cs" Link="MedianLineEnds.cs" />
     <Compile Include="../Source/SyncMarkers.cs" Link="SyncMarkers.cs" />
+    <Compile Include="../Source/MedianGeometry.cs" Link="MedianGeometry.cs" />
+    <Compile Include="../Source/MedianTreeRow.cs" Link="MedianTreeRow.cs" />
     <Reference Include="Colossal.Mathematics" HintPath="$(GameManaged)\Colossal.Mathematics.dll" />
     <Reference Include="Colossal.Core" HintPath="$(GameManaged)\Colossal.Core.dll" />
     <Reference Include="Unity.Mathematics" HintPath="$(GameManaged)\Unity.Mathematics.dll" />

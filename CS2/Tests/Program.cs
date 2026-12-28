@@ -188,8 +188,160 @@ CheckSteepSlant();
 CheckUnevenHalf();
 CheckLineEnds();
 CheckLaneDrop();
+CheckCrossings();
+CheckTreeRows();
 
 Console.WriteLine("Five geometry fixtures, the two logged junctions, their through-lane strips and the rejection/clearance checks passed.");
+
+// The rule a closure, the median tool and the divider's fit share for the
+// lanes that run over a closed median, at a T-junction like the reported park
+// path exits: a side street from the south (-z) meets a divided road along x
+// with a 2 m divider and a gap 8 m long.
+static void CheckCrossings()
+{
+    var built = new MedianGeometry { Center = float3.zero, Axis = new float2(1f, 0f), HalfLength = 4f, HalfWidth = 1f };
+    var painted = built;
+    painted.Painted = true;
+    var leftOut = Curve(1, -8, 1, 0, 0, 5, -8, 5);
+    var leftIn = Curve(8, 5, 0, 5, -1, 0, -1, -8);
+    var rightOut = Curve(1, -8, 1, -6, 3, -5, 8, -5);
+    var throughLane = Curve(8, 5, 2.6667f, 5, -2.6667f, 5, -8, 5);
+    var uTurn = Curve(8, 5, -3, 5, -3, -5, 8, -5);
+    // A lane between offset approaches that runs into the divider's footprint
+    // without reaching its middle.
+    var offset = Curve(6, -2, 2, -1.5f, -2, -0.7f, -6, -0.5f);
+    var overpass = new Bezier4x3(leftOut.a + new float3(0f, 6f, 0f), leftOut.b + new float3(0f, 6f, 0f),
+        leftOut.c + new float3(0f, 6f, 0f), leftOut.d + new float3(0f, 6f, 0f));
+    Check(built.RunsOver(leftOut) && built.RunsOver(leftIn) && painted.RunsOver(leftOut) && painted.RunsOver(leftIn),
+        "the left turns out of and into the side street run over a built or painted median");
+    Check(built.RunsOver(uTurn) && painted.RunsOver(uTurn), "a U-turn through the gap runs over the median");
+    Check(!built.RunsOver(rightOut) && !painted.RunsOver(rightOut), "the right turn out of the side street stays clear");
+    Check(!built.RunsOver(throughLane) && !painted.RunsOver(throughLane), "a through lane beside the median stays clear");
+    Check(built.RunsOver(offset) && !painted.RunsOver(offset),
+        "a lane into a built divider's footprint runs over it; paint stops only the lanes across its middle");
+    Check(!built.RunsOver(overpass), "a lane on a level above the junction does not run over the median");
+    const int first = 10, second = 20, side = 30;
+    Check(MedianGeometry.Between(first, second, first, second) && MedianGeometry.Between(second, first, first, second),
+        "lanes from one approach of the divided road to the other are never cut");
+    Check(!MedianGeometry.Between(first, first, first, second) && !MedianGeometry.Between(side, second, first, second) &&
+        !MedianGeometry.Between(first, side, first, second),
+        "U-turns and turns from or into the side street are cut");
+    CheckLinesAcross();
+}
+
+// The road markings a closure hides (MedianGeometry.LineOver), at the reported
+// park exit: a divider 5 m wide and an opening 9.1 m long, with the game's merge
+// line between the turns cut to the piece over the opening, as logged
+// ((0.3, 2.5) to (1.8, -2.5)).
+static void CheckLinesAcross()
+{
+    var built = new MedianGeometry { Center = float3.zero, Axis = new float2(1f, 0f), HalfLength = 4.57f, HalfWidth = 2.5f };
+    var painted = new MedianGeometry { Painted = true, Center = float3.zero, Axis = new float2(1f, 0f), HalfLength = 4.57f, HalfWidth = 0.1f };
+    var merge = Straight(0.3f, 2.5f, 1.8f, -2.5f);
+    Check(built.LineOver(merge) && built.LineOver(Straight(1.8f, -2.5f, 0.3f, 2.5f)),
+        "the merge line over the opening lies on the divider, either way round");
+    // An edge line the game ran diagonally through a longer opening, as logged
+    // at a highway junction ((-8.5, 3.5) to (-1.7, -3.5), 8.54 m half length).
+    var longer = built;
+    longer.HalfLength = 8.54f;
+    Check(longer.LineOver(Straight(-8.5f, 3.5f, -1.7f, -3.5f)), "a diagonal edge line through the opening lies on the divider");
+    // Pieces of the merge line left between lanes that cut it, one ending on
+    // the axis, and one inside the divider: on the grass all the same.
+    Check(built.LineOver(Straight(0.3f, 2.5f, 0.75f, 1f)) && built.LineOver(Straight(0.3f, 2.5f, 1.05f, 0f)) &&
+        built.LineOver(Straight(0.6f, 1.2f, 1.5f, -1.2f)), "pieces of a line that end inside the divider lie on it");
+    // A turn's line that leaves the mouth along the divider's edge and crosses
+    // at a shallow angle: a long opening, and a 2 m divider.
+    var narrow = new MedianGeometry { Center = float3.zero, Axis = new float2(1f, 0f), HalfLength = 8f, HalfWidth = 1f };
+    var veryLong = built;
+    veryLong.HalfLength = 37.46f;
+    Check(narrow.LineOver(Curve(8f, 1f, 4f, 1f, 2f, 0f, 0.52f, -1f)) &&
+        veryLong.LineOver(Curve(37.46f, 2.5f, 29f, 2.5f, 21f, 0f, 13.91f, -2.5f)),
+        "a turn's line that leaves the mouth along the divider's edge lies on it");
+    Check(built.LineOver(Straight(-4.6f, 0f, 4.6f, 0f)), "a line along a built divider's middle lies on it");
+    Check(!built.LineOver(Straight(4.2f, 12.5f, 4.2f, 2.5f)) && !built.LineOver(Straight(4.2f, 12.5f, 4.2f, 2.3f)) &&
+        !painted.LineOver(Straight(4.2f, 12.5f, 4.2f, 0.1f)) && !painted.LineOver(Straight(4.2f, 12.5f, 4.2f, 0f)),
+        "a stop bar that ends at the median's edge, or a little past it, stays");
+    Check(!built.LineOver(Straight(-4.6f, 5.5f, 4.6f, 5.5f)) && !built.LineOver(Straight(-4.6f, 2.4f, 4.6f, 2.4f)),
+        "a lane line beside the divider, or along its edge, stays");
+    // A line along a lane the closure keeps is that lane's and stays
+    // (MedianGeometry.AlongLane). The edge line beside the inner through lane
+    // of a highway bending 8 to 11.5 degrees through a 75 m opening, 1 m off
+    // the divider at the mouths (as logged), bulges 1.3 m to 1.6 m into the
+    // straight footprint, whole or cut by a U-turn into pieces; the line
+    // beside a through lane where one approach's divider is 2 m wide; and the
+    // line beside a kept lane that widens from 3 m to 4 m in the junction.
+    var bent = built;
+    bent.HalfLength = 37.6f;
+    var bentLine = Curve(-37.6f, 3.5f, -12.5f, 1.74f, 12.5f, 1.74f, 37.6f, 3.5f);
+    var bentLane = (Curve(-37.6f, 5.5f, -12.5f, 3.74f, 12.5f, 3.74f, 37.6f, 5.5f), new float2(4f));
+    var deepLane = (Curve(37.6f, -5.5f, 12.5f, -3.37f, -12.5f, -3.37f, -37.6f, -5.5f), new float2(4f));
+    Check(bent.LineOver(bentLine) && !Hides(bent, bentLine, bentLane) &&
+        !Hides(bent, Curve(37.6f, -3.5f, 12.5f, -1.37f, -12.5f, -1.37f, -37.6f, -3.5f), deepLane) &&
+        !Hides(bent, MathUtils.Cut(bentLine, new float2(0.2f, 0.55f)), bentLane),
+        "the line beside a through lane stays where a bend brings it over the straight footprint, also in pieces");
+    Check(longer.LineOver(Straight(-8.54f, 2f, 8.54f, 3.5f)) &&
+        !Hides(longer, Straight(-8.54f, 2f, 8.54f, 3.5f), (Straight(-8.54f, 4f, 8.54f, 5.5f), new float2(4f))),
+        "the line beside a through lane stays where one divider is narrower");
+    Check(!Hides(longer, Straight(-10f, 2.5f, 10f, 2f), (Straight(-10f, 4f, 10f, 4f), new float2(3f, 4f))),
+        "the line beside a kept lane that widens in the junction stays");
+    // Pieces of a removed turn's line that the game cut where other lanes
+    // cross it, running from the curb into the divider beside a kept lane: at
+    // a T-junction with two left-in lanes and a left-out lane, along a 75 m
+    // opening, and a highway U-turn's edge line; and the merge line beside one.
+    var cityLane = (Straight(-40f, 4f, 40f, 4f), new float2(3f));
+    var highwayLane = (Straight(-10f, 5.5f, 10f, 5.5f), new float2(4f));
+    Check(Hides(longer, Straight(0.75f, 2.5f, 0f, 1.75f), cityLane) &&
+        Hides(veryLong, Straight(37.46f, 2.5f, 28.04f, 1.55f), cityLane) &&
+        Hides(longer, Straight(1.69f, 1.43f, 1.7f, 3.5f), highwayLane) &&
+        Hides(built, Straight(0.3f, 2.5f, 0.7f, 1.3f), cityLane) && Hides(built, merge, cityLane),
+        "pieces of a removed turn's line that run from the curb into the divider go, beside a kept lane too");
+    // A 1.75 m piece of the long opening's turn line, cut on both sides, which
+    // keeps within 0.2 m of the same distance from the kept lane's edge but
+    // runs 6 degrees off its way; and a line the game drew between the two
+    // directions along a 1 m divider, the same distance from both kept lanes.
+    var narrowBuilt = new MedianGeometry { Center = float3.zero, Axis = new float2(1f, 0f), HalfLength = 8f, HalfWidth = 0.5f };
+    Check(Hides(veryLong, MathUtils.Cut(Curve(37.46f, 2.5f, 29f, 2.5f, 21f, 0f, 13.91f, -2.5f), new float2(0.17f, 0.24f)), cityLane) &&
+        Hides(narrowBuilt, Straight(-8f, 0f, 8f, 0f), (Straight(-10f, 2f, 10f, 2f), new float2(3f)), (Straight(10f, -2f, -10f, -2f), new float2(3f))),
+        "a short piece of a turn's line at a slant to a kept lane, and a line along a narrow divider's middle, go");
+    // A road with a 1.2 m divider that bends through a 20 m opening: the line
+    // the game draws between its two directions bulges 0.3 m off the straight
+    // line between the median ends, on the divider, and a piece of it cut on
+    // both sides runs along both directions' inner lanes. A line along one of
+    // those lanes only, 0.05 m inside the box, is that lane's own.
+    var bentNarrow = new MedianGeometry { Center = float3.zero, Axis = new float2(1f, 0f), HalfLength = 10f, HalfWidth = 0.6f };
+    var forth = (Curve(-10f, 2.1f, -3.33f, 2.5f, 3.33f, 2.5f, 10f, 2.1f), new float2(3f));
+    var back = (Curve(10f, -2.1f, 3.33f, -1.7f, -3.33f, -1.7f, -10f, -2.1f), new float2(3f));
+    var between = MathUtils.Cut(Curve(-10f, 0f, -3.33f, 0.4f, 3.33f, 0.4f, 10f, 0f), new float2(0.35f, 0.65f));
+    Check(bentNarrow.LineOver(between) && bentNarrow.OffAxis(between) && Hides(bentNarrow, between, forth, back) &&
+        Hides(bentNarrow, between, back, forth) && !Hides(bentNarrow, between, forth),
+        "a piece of the line between the two directions on a bent narrow divider goes, a line along one direction's lane stays");
+    Check(painted.LineOver(Straight(1f, 0.1f, 1.05f, -0.1f)) && painted.LineOver(merge),
+        "a line across a painted median's paint is hidden");
+    Check(!painted.LineOver(Straight(-4.6f, 0f, 4.6f, 0f)) && !painted.LineOver(Straight(-4.6f, 0.15f, 4.6f, -0.15f)),
+        "a center line along a painted median, even a little askew, stays");
+    Check(!built.LineOver(Straight(6f, 2.5f, 7f, -2.5f)) && !painted.LineOver(Straight(6f, 2.5f, 7f, -2.5f)),
+        "a line across the median beyond the opening does not count");
+    var raised = new Bezier4x3(merge.a + new float3(0f, 6f, 0f), merge.b + new float3(0f, 6f, 0f),
+        merge.c + new float3(0f, 6f, 0f), merge.d + new float3(0f, 6f, 0f));
+    Check(!built.LineOver(raised) && !painted.LineOver(raised), "a line on a level above the junction does not count");
+}
+
+// Whether a closure hides a line (MedianLaneBlock.ClassifyLines): over the
+// median, and not the line of a lane it keeps (MedianGeometry.KeptLine).
+static bool Hides(MedianGeometry geometry, Bezier4x3 line, params (Bezier4x3 curve, float2 width)[] kept)
+{
+    if (!geometry.LineOver(line)) return false;
+    var lanes = new List<MedianGeometry.KeptLane>();
+    foreach (var lane in kept) lanes.Add(new MedianGeometry.KeptLane { Curve = lane.curve, Width = lane.width });
+    return !geometry.KeptLine(line, lanes);
+}
+
+static Bezier4x3 Straight(float ax, float az, float dx, float dz)
+{
+    float3 a = new float3(ax, 0f, az);
+    float3 d = new float3(dx, 0f, dz);
+    return new Bezier4x3(a, math.lerp(a, d, 1f / 3f), math.lerp(a, d, 2f / 3f), d);
+}
 
 static void CheckRibbon(string name, Bezier4x3 guide, float halfWidth, float roadHalfWidth, float cornerFlare)
 {
@@ -1442,6 +1594,119 @@ static MedianMouth Mouth(Bezier4x3 curve, bool end, float halfWidth)
     float2 normal = MathUtils.Left(math.normalize(tangent.xz)) * halfWidth;
     float3 offset = new float3(normal.x, 0, normal.y);
     return new MedianMouth(point + offset, point - offset, tangent);
+}
+
+// The row of trees a closed junction continues (MedianTreeRow): the gap
+// between the trees that stand nearest the junction on its two approaches is
+// divided the way the game divides a segment, and the course the row follows
+// is measured the same way in both directions.
+static void CheckTreeRows()
+{
+    var anchors = new List<float> { 0f, 32f };
+    var slots = new List<float>();
+    MedianTreeRow.Fill(anchors, 8f, slots);
+    Check(slots.Count == 3 && math.abs(slots[0] - 8f) < 0.001f && math.abs(slots[1] - 16f) < 0.001f &&
+        math.abs(slots[2] - 24f) < 0.001f, "a gap of four spacings gets three trees at the spacing");
+    anchors[1] = 34f;
+    MedianTreeRow.Fill(anchors, 8f, slots);
+    Check(slots.Count == 3 && math.abs(slots[0] - 8.5f) < 0.001f && math.abs(slots[2] - 25.5f) < 0.001f,
+        "the trees divide a longer gap evenly, stretched from the road's spacing");
+    anchors[1] = 36.1f;
+    MedianTreeRow.Fill(anchors, 8f, slots);
+    Check(slots.Count == 4 && math.abs(slots[0] - 7.22f) < 0.001f, "half a spacing more adds a tree");
+    anchors[1] = 11.9f;
+    MedianTreeRow.Fill(anchors, 8f, slots);
+    Check(slots.Count == 0, "a gap under one and a half spacings stays as it is");
+    anchors[1] = 12.1f;
+    MedianTreeRow.Fill(anchors, 8f, slots);
+    Check(slots.Count == 1 && math.abs(slots[0] - 6.05f) < 0.001f, "from one and a half spacings a tree stands in the middle");
+    // A tree the game planted on the junction keeps its place in the row.
+    anchors.Clear();
+    anchors.AddRange(new[] { 0f, 16f, 40f });
+    MedianTreeRow.Fill(anchors, 8f, slots);
+    Check(slots.Count == 3 && math.abs(slots[0] - 8f) < 0.001f && math.abs(slots[1] - 24f) < 0.001f &&
+        math.abs(slots[2] - 32f) < 0.001f, "each gap beside a tree that stands on the junction is divided on its own");
+    MedianTreeRow.Fill(anchors, 0f, slots);
+    Check(slots.Count == 0, "no trees without a spacing");
+    MedianTreeRow.Fill(anchors, float.NaN, slots);
+    Check(slots.Count == 0, "no trees at an undefined spacing");
+    MedianTreeRow.Fill(anchors, 1.5f, slots);
+    Check(slots.Count == 0, "no row closer than the least spacing");
+    anchors.Clear();
+    anchors.AddRange(new[] { 0f, 1000f });
+    MedianTreeRow.Fill(anchors, 2f, slots);
+    Check(slots.Count == MedianTreeRow.MaximumTrees, "a junction never gets more than the most trees");
+
+    Check(MedianTreeRow.Step(new float2(8f, 8f), new float2(8.3f, 7.9f)) == 8f, "the road's own spacing comes first");
+    Check(MedianTreeRow.Step(new float2(8f, 0f), new float2(9f, 9f)) == 8f, "one road's spacing is enough");
+    Check(math.abs(MedianTreeRow.Step(new float2(8f, 12f), 0f) - 10f) < 0.001f, "two roads' spacings are averaged");
+    Check(math.abs(MedianTreeRow.Step(0f, new float2(8.4f, 7.6f)) - 8f) < 0.001f,
+        "without it the rows' measured spacings are averaged");
+    Check(MedianTreeRow.Step(0f, new float2(0f, 7.6f)) == 7.6f && MedianTreeRow.Step(0f, 0f) == 0f,
+        "a row of one tree has no measured spacing");
+
+    // A straight approach in two pieces, a junction that turns a quarter in
+    // two halves and climbs 1 m, and a straight approach.
+    var course = new MedianTreeRow.Course();
+    course.Add(Curve(0, -40, 0, -30, 0, -20, 0, -10));
+    course.Add(Curve(0, -10, 0, -6.6667f, 0, -3.3333f, 0, 0));
+    MathUtils.Divide(C(0, 0, 0, 0, 0.25f, 5.5f, 4.5f, 0.75f, 10, 10, 1, 10), out var nearHalf, out var farHalf, 0.5f);
+    course.Add(nearHalf);
+    course.Add(farHalf);
+    course.Add(C(10, 1, 10, 20, 1, 10, 30, 1, 10, 40, 1, 10));
+    float bend = MathUtils.Length(nearHalf.xz) + MathUtils.Length(farHalf.xz);
+    Check(math.abs(course.Length - (70f + bend)) < 0.01f, "the course is as long as its pieces over the ground");
+    float worst = 0f, worstSide = 0f;
+    for (float distance = 0.5f; distance < course.Length; distance += 3.7f)
+    {
+        float3 point = course.Position(distance, out float2 heading);
+        Check(course.Locate(point, 0, 4, out float found, out float lateral), "a point on the course is located");
+        worst = math.max(worst, math.max(math.abs(found - distance), math.abs(lateral)));
+        // 1.5 m to the right of the course.
+        point.xz += new float2(heading.y, -heading.x) * 1.5f;
+        course.Locate(point, 0, 4, out found, out lateral);
+        worstSide = math.max(worstSide, math.abs(lateral - 1.5f));
+    }
+    Check(worst < 0.02f, "a distance along the course and the point there agree both ways");
+    Check(worstSide < 0.02f, "a point beside the course is located on the side it lies on");
+    course.Position(5f, out float2 along);
+    Check(math.abs(along.x) < 0.001f && along.y > 0.999f, "the course runs up the first approach");
+    float3 last = course.Position(course.Length - 5f, out along);
+    Check(along.x > 0.999f && math.abs(along.y) < 0.001f && math.abs(last.y - 1f) < 0.001f,
+        "and down the second approach at its height");
+    float3 middle = course.Position(40f + bend * 0.5f, out along);
+    Check(middle.y > 0.3f && middle.y < 0.7f && along.x > 0.5f && along.y > 0.5f, "the junction's halves carry the turn and the climb");
+    Check(course.Locate(new float3(30f, 1f, 10.4f), 0, 1, out float clamped, out _) && clamped <= 40.001f,
+        "a tree is located only on the pieces of its own road");
+    Check(course.Position(-3f, out _).z == -40f && math.abs(course.Position(course.Length + 3f, out _).x - 40f) < 0.001f,
+        "a distance beyond either end stays at the end");
+    // A tree off the divider is told apart before the curve is searched: a
+    // road's sidewalk rows are among its objects too.
+    float3 beside = course.Position(45f, out float2 turning);
+    beside.xz += new float2(turning.y, -turning.x) * 1.5f;
+    Check(course.Locate(beside, 0, 4, 2f, out float reached, out float reachedSide) && math.abs(reached - 45f) < 0.02f &&
+        math.abs(reachedSide - 1.5f) < 0.02f, "a point within reach of the course is located as without a reach");
+    Check(!course.Locate(beside, 0, 4, 1f, out _, out _), "a point beyond the reach is not located");
+    Check(!course.Locate(new float3(-9f, 0f, -25f), 0, 1, 2.5f, out _, out _) &&
+        course.Locate(new float3(-2f, 0f, -25f), 0, 1, 2.5f, out float along25, out float left) &&
+        math.abs(along25 - 15f) < 0.01f && math.abs(left + 2f) < 0.001f,
+        "a sidewalk tree 9 m from the divider is left out, one 2 m to its left is found there");
+    Check(!course.Locate(new float3(3f, 0.5f, 9f), 0, 1, 2.5f, out _, out _) && course.Locate(new float3(3f, 0.5f, 9f), 2, 3, 2.5f, out _, out _),
+        "a point beside the bend is found on the bend and not on the straight before it");
+    // Outside the apex of the bend's first half a point lies 1.26 m from the
+    // half's chord and 0.5 m from the curve: a piece is ruled out by its
+    // chord only as far as the curve can bulge from it.
+    var apex = new float3(0.33f, 0f, 4.08f);
+    Check(course.Locate(apex, 2, 2, 1f, out _, out float outside) && math.abs(outside + 0.5f) < 0.05f,
+        "a point within reach of a curved piece is found though its chord lies further off");
+    var again = new MedianTreeRow.Course();
+    again.Add(Curve(0, -40, 0, -30, 0, -20, 0, -10));
+    again.Clear();
+    again.Add(nearHalf);
+    Check(again.Length > 0f && again.Locate(apex, 0, 0, 1f, out _, out outside) && math.abs(outside + 0.5f) < 0.05f,
+        "a course laid again measures its new pieces");
+    Console.WriteLine($"tree rows: gaps divided at the road's spacing; a {course.Length:F1} m course through a quarter turn " +
+        $"measured within {worst * 1000f:F1} mm both ways");
 }
 
 static Bezier4x3 Outside(Bezier4x3 center, float width, float flare)
