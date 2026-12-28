@@ -103,6 +103,41 @@ namespace ConditionalMedians2
             foreach (var lane in cut)
                 text.Append(data.GetEdge(lane, out var edge) ? $" {lane.Index} [{data.GetFlags(edge)}]" : $" {lane.Index} [no edge]");
             queue.AddDataReader(default(Unity.Jobs.JobHandle));
+            // The drawn lanes among them, whether their marks are hidden, and the
+            // meshes their prefab draws.
+            var vehicle = blocks.VehicleLanesOf(node);
+            if (vehicle != null)
+            {
+                text.Append(" | drawn:");
+                foreach (var lane in vehicle)
+                {
+                    if (!EntityManager.Exists(lane) || !EntityManager.HasComponent<Game.Net.LaneGeometry>(lane)) continue;
+                    bool hidden = EntityManager.HasBuffer<Game.Net.CutRange>(lane) &&
+                        MedianLaneBlockSystem.Whole(EntityManager.GetBuffer<Game.Net.CutRange>(lane, true));
+                    text.Append($" {lane.Index} {(hidden ? "hidden" : "shown")} (");
+                    if (EntityManager.TryGetComponent<PrefabRef>(lane, out var prefab) && EntityManager.HasBuffer<SubMesh>(prefab.m_Prefab))
+                        foreach (var mesh in EntityManager.GetBuffer<SubMesh>(prefab.m_Prefab, true))
+                            text.Append(prefabs.TryGetPrefab(mesh.m_SubMesh, out PrefabBase asset) ? asset.name : "?")
+                                .Append(" [").Append(mesh.m_Flags).Append("] ");
+                    text.Append(')');
+                }
+            }
+            // The road markings the junction draws across the median, which the
+            // closure hides with the marks.
+            var lines = blocks.LinesOf(node);
+            if (lines != null)
+            {
+                text.Append($" | {lines.Count} line(s) across:");
+                foreach (var line in lines)
+                {
+                    if (!EntityManager.Exists(line)) continue;
+                    bool hidden = EntityManager.HasBuffer<Game.Net.CutRange>(line) &&
+                        MedianLaneBlockSystem.Whole(EntityManager.GetBuffer<Game.Net.CutRange>(line, true));
+                    string lineName = EntityManager.TryGetComponent<PrefabRef>(line, out var linePrefab) &&
+                        prefabs.TryGetPrefab(linePrefab, out PrefabBase lineAsset) ? lineAsset.name : "?";
+                    text.Append($" {line.Index} ({lineName}) {(hidden ? "hidden" : "shown")}");
+                }
+            }
             text.Append($" | scan rerouted {scan.Rerouted} committed sightings {scan.Committed}");
             Mod.Log.Info(text.ToString());
 

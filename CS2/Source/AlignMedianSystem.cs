@@ -26,6 +26,7 @@ namespace ConditionalMedians2
         private readonly Dictionary<Entity, float> tilePeriods = new Dictionary<Entity, float>();
         private readonly Dictionary<Entity, uint> reportedMarkers = new Dictionary<Entity, uint>();
         private readonly HashSet<Entity> aligned = new HashSet<Entity>();
+        private readonly HashSet<Entity> fitted = new HashSet<Entity>();
         private readonly List<MedianRenderMesh.StripPiece> stripLanes = new List<MedianRenderMesh.StripPiece>(4);
         private readonly List<MedianRenderMesh.StripPiece> otherLanes = new List<MedianRenderMesh.StripPiece>(4);
         private readonly List<MedianRenderMesh.StripPiece> laneScratch = new List<MedianRenderMesh.StripPiece>(8);
@@ -87,6 +88,7 @@ namespace ConditionalMedians2
             diagnosedStreets.Clear();
             diagnosedJoins.Clear();
             aligned.Clear();
+            fitted.Clear();
             diagnosedGeometry.Clear();
             diagnosedTexture.Clear();
             diagnosedMeshes.Clear();
@@ -96,6 +98,11 @@ namespace ConditionalMedians2
 
         // Whether this pass has read a closure's two roads since the city was loaded.
         internal bool HasAligned(Entity node) => aligned.Contains(node);
+
+        // Whether the junction's two halves carry the divider's fitted center
+        // line (m_Middle) now. The game lays its own again with every update
+        // of the junction or its roads, until the fit is written over it.
+        internal bool HasFit(Entity node) => fitted.Contains(node);
 
         internal void KnownMeshes(HashSet<Entity> known) => renderMesh.CollectKnown(known);
 
@@ -153,6 +160,7 @@ namespace ConditionalMedians2
                     !EntityManager.HasComponent<Updated>(median.FirstRoad) &&
                     !EntityManager.HasComponent<Updated>(median.SecondRoad) &&
                     !AnyRoadUpdated(node)) continue;
+                fitted.Remove(node);
                 if (!ReadRoad(node, median.FirstRoad, false, out var first) ||
                     !ReadRoad(node, median.SecondRoad, true, out var second)) continue;
 
@@ -415,6 +423,7 @@ namespace ConditionalMedians2
                 aLeftRail.Curb(1f), aRightRail.Curb(1f), bRightRail.Curb(1f), bLeftRail.Curb(1f), strip);
             WriteApproach(first.Edge, first.Starts, a);
             WriteApproach(second.Edge, second.Starts, b);
+            fitted.Add(node);
             ReportMarkers(node, NativeCurbFit.SkirtRange(ribbon, sections, aLeftRail, aRightRail, bLeftRail, bRightRail,
                     aScale, bScale), tuck,
                 new float4(aOffsets, bOffsets), new float4(1f - aSyncLeft.w, aSyncRight.x, 1f - bSyncLeft.w, bSyncRight.x),
@@ -837,6 +846,12 @@ namespace ConditionalMedians2
         private void ReadLanes(Entity node, ClosedMedian median, MedianMouth start, MedianMouth end, out Bezier4x3 guide)
         {
             lanes.Clear();
+            // The lanes the closure cuts (MedianLaneBlock) carry no traffic, so
+            // the divider may lie over them. Read with the cut's own geometry and
+            // rule here rather than from the cut's lane sets, which are updated
+            // after this system and can still hold the lanes the game replaced
+            // this frame.
+            bool cuts = medians.TryGeometry(node, out var closure) || medians.ActiveJunctions.TryGetValue(node, out closure);
             float2 nearest = new float2(float.PositiveInfinity);
             Bezier4x3 forward = default;
             Bezier4x3 backward = default;
@@ -856,6 +871,7 @@ namespace ConditionalMedians2
                     !EntityManager.TryGetComponent<NetLaneData>(prefab.m_Prefab, out var data) ||
                     !EntityManager.TryGetComponent<CarLaneData>(prefab.m_Prefab, out var carData) ||
                     (carData.m_RoadTypes & RoadTypes.Car) == 0) continue;
+                if (cuts && !goesForward && !goesBackward && closure.RunsOver(shape.m_Bezier)) continue;
                 float width = data.m_Width;
                 if (EntityManager.TryGetComponent<NodeLane>(lane, out var nodeLane)) width += math.cmax(nodeLane.m_WidthOffset);
                 lanes.Add(new TravelLane { Curve = shape.m_Bezier, HalfWidth = math.max(0f, width * 0.5f) });

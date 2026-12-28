@@ -31,6 +31,8 @@ namespace ConditionalMedians2
         private static readonly Color Closable = new Color(0.25f, 0.85f, 1f, 1f);
         private static readonly Color Reopen = new Color(1f, 0.7f, 0.2f, 1f);
         private static readonly Color Refused = new Color(1f, 0.3f, 0.2f, 1f);
+        // The permitted turns across the median that a closure removes.
+        private static readonly Color RemovedTurn = new Color(1f, 0.35f, 0.85f, 1f);
         private MedianSystem medians;
         private OverlayRenderSystem overlay;
 
@@ -107,11 +109,48 @@ namespace ConditionalMedians2
             Draw(buffer, node, view);
             if (applyAction.WasPressedThisFrame())
             {
-                if (CanToggle(view.State) && !MedianDiagnostics.Inspect) medians.RequestToggle(node);
-                else medians.DiagnoseLayout(node, $"tool selection: {view.State}" +
-                    (view.Detail != null ? $" ({view.Detail})" : ""));
+                if (!CanToggle(view.State) || MedianDiagnostics.Inspect)
+                    medians.DiagnoseLayout(node, $"tool selection: {view.State}" +
+                        (view.Detail != null ? $" ({view.Detail})" : ""));
+                else if (view.State == MedianSystem.JunctionState.RemovesTurns) AskToRemoveTurns(node, view.TurnsToRemove);
+                else medians.RequestToggle(node);
             }
             return default;
+        }
+
+        // The junction whose closure waits for the user's answer about the
+        // turns it removes, so an answer that comes late, or after a city was
+        // loaded, closes nothing else.
+        private Entity asking;
+
+        protected override void OnGamePreload(Colossal.Serialization.Entities.Purpose purpose, Game.GameMode mode)
+        {
+            base.OnGamePreload(purpose, mode);
+            asking = Entity.Null;
+        }
+
+        // The game's own confirmation dialog, as the bulldozer asks before
+        // removing a building (ToolUISystem.OnBulldozeConfirmationRequested).
+        // The dialog covers the view, so no click reaches the tool while it is
+        // open. The closure checks the junction again when it is made.
+        private void AskToRemoveTurns(Entity node, int turns)
+        {
+            var app = Game.SceneFlow.GameManager.instance?.userInterface?.appBindings;
+            if (app == null) return;
+            asking = node;
+            string them = turns == 1 ? "it" : "them";
+            string message = $"{MedianSystem.Turns(turns)} {(turns == 1 ? "crosses" : "cross")} this median opening. " +
+                $"Closing the median removes {(turns == 1 ? "that turn" : "those turns")}: no vehicle will make " +
+                $"{them} here, whatever the turn signs or lane connections allow. Reopening the median gives {them} back." +
+                "\n\nClose the median and remove " + (turns == 1 ? "the turn?" : "the turns?");
+            app.ShowConfirmationDialog(new ConfirmationDialog(Game.UI.Localization.LocalizedString.Value("Remove turns across the median"),
+                Game.UI.Localization.LocalizedString.Value(message), Game.UI.Localization.LocalizedString.Id("Common.DIALOG_ACTION[Yes]"),
+                Game.UI.Localization.LocalizedString.Id("Common.DIALOG_ACTION[No]")), answer =>
+                {
+                    if (asking != node) return;
+                    asking = Entity.Null;
+                    if (answer == 0) medians.RequestToggle(node, true);
+                });
         }
 
         private static bool CanToggle(MedianSystem.JunctionState state) =>
@@ -144,7 +183,8 @@ namespace ConditionalMedians2
         private void Draw(OverlayRenderSystem.Buffer buffer, Entity node, MedianSystem.JunctionView view)
         {
             var state = view.State;
-            var color = state == MedianSystem.JunctionState.Closable ? Closable
+            bool removes = state == MedianSystem.JunctionState.RemovesTurns;
+            var color = state == MedianSystem.JunctionState.Closable || removes ? Closable
                 : state == MedianSystem.JunctionState.NoOpening ? Neutral
                 : state == MedianSystem.JunctionState.Refused || state == MedianSystem.JunctionState.NotJunction ? Refused
                 : Reopen;
@@ -152,9 +192,13 @@ namespace ConditionalMedians2
             if (view.HasGeometry) Outline(buffer, view.Geometry, color, 0.35f);
             else if (EntityManager.TryGetComponent<Node>(node, out var data))
                 buffer.DrawCircle(color, data.m_Position + new float3(0f, 0.3f, 0f), state == MedianSystem.JunctionState.NoOpening ? 3f : 6f);
-            // The permitted turns that cross it, which the user must forbid first.
+            // The permitted turns that run over it, which a closure removes, and
+            // the lanes straight through that keep it from closing.
             if (view.Crossings != null)
                 foreach (var curve in view.Crossings)
+                    buffer.DrawCurve(RemovedTurn, curve + new float3(0f, 0.3f, 0f), 0.4f);
+            if (view.Blocking != null)
+                foreach (var curve in view.Blocking)
                     buffer.DrawCurve(Refused, curve + new float3(0f, 0.3f, 0f), 0.4f);
         }
 
@@ -206,6 +250,9 @@ namespace ConditionalMedians2
                 : Game.UI.Tooltip.TooltipColor.Warning;
             AddMouseTooltip(state);
             string text = s == MedianSystem.JunctionState.Closable ? "Click to close the median opening."
+                : s == MedianSystem.JunctionState.RemovesTurns
+                    ? $"{MedianSystem.Turns(view.TurnsToRemove)} {(view.TurnsToRemove == 1 ? "crosses" : "cross")} the median (pink). " +
+                      $"Click to close it and remove {(view.TurnsToRemove == 1 ? "that turn" : "them")}; you will be asked first."
                 : s == MedianSystem.JunctionState.Refused ? view.Detail
                 : s == MedianSystem.JunctionState.NoOpening || s == MedianSystem.JunctionState.NotJunction ? null
                 : "Click to reopen the median.";

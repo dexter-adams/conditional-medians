@@ -44,12 +44,27 @@ namespace ConditionalMedians2
             updates.UpdateAfter<MedianLaneBlockSystem, Game.Pathfind.LanesModifiedSystem>(SystemUpdatePhase.ModificationEnd);
             updates.UpdateBefore<MedianPathScanSystem, CarNavigationSystem>(SystemUpdatePhase.GameSimulation);
             updates.UpdateAfter<VehicleDiagnostics, MedianSystem>(SystemUpdatePhase.MainLoop);
+            updates.UpdateAfter<LaneListDiagnostics, MedianSystem>(SystemUpdatePhase.MainLoop);
             // The approaches' median edge lines continue through closed junctions,
             // created before the lane search tree indexes the frame's new lanes and
             // disabled while a save writes the city.
             updates.UpdateBefore<MedianLineSystem, Game.Net.SearchSystem>(SystemUpdatePhase.Modification5);
             updates.UpdateBefore<MedianLineSaveHide, Game.Serialization.BeginPrefabSerializationSystem>(SystemUpdatePhase.Serialize);
             updates.UpdateAfter<MedianLineSaveRestore, Game.Serialization.WriteSystem>(SystemUpdatePhase.Serialize);
+            // The rows of trees on the approaches' medians continue through
+            // closed junctions the same way: planted before the game collects
+            // the frame's new objects (it then indexes them and checks what
+            // they stand in the way of), and left out of every save. A tool's
+            // ray that meets one reads as the junction's surface.
+            updates.UpdateBefore<MedianTreeSystem, Game.Objects.UpdateCollectSystem>(SystemUpdatePhase.Modification5);
+            updates.UpdateAt<MedianTreeRaycastSystem>(SystemUpdatePhase.PreTool);
+            updates.UpdateBefore<MedianTreeSaveHide, Game.Serialization.BeginPrefabSerializationSystem>(SystemUpdatePhase.Serialize);
+            updates.UpdateAfter<MedianTreeSaveRestore, Game.Serialization.WriteSystem>(SystemUpdatePhase.Serialize);
+            // The cut ranges that hide the tire marks of removed turns, and the
+            // lines across closed medians, are left out
+            // of a save the same way.
+            updates.UpdateBefore<MedianMarkSaveHide, Game.Serialization.BeginPrefabSerializationSystem>(SystemUpdatePhase.Serialize);
+            updates.UpdateAfter<MedianMarkSaveRestore, Game.Serialization.WriteSystem>(SystemUpdatePhase.Serialize);
             // The median tool and the panel's bindings for the UI module.
             updates.UpdateAt<MedianToolSystem>(SystemUpdatePhase.ToolUpdate);
             updates.UpdateAt<MedianUISystem>(SystemUpdatePhase.UIUpdate);
@@ -272,13 +287,23 @@ namespace ConditionalMedians2
         internal bool DrawsMedian(Entity node) =>
             confirmed.Contains(node) && !draining.ContainsKey(node) && !rejectedGeometry.ContainsKey(node);
         // Closes or reopens a junction's median at the start of the next frame.
-        internal void RequestToggle(Entity node) { requested = node; }
+        // A closure that would remove permitted turns across the median is made
+        // only once the user has agreed to that (removeTurns).
+        internal void RequestToggle(Entity node, bool removeTurns = false)
+        {
+            requested = node;
+            requestedRemoval = removeTurns;
+        }
+
+        private bool requestedRemoval;
 
         // What the median tool shows for a junction under the cursor.
         // NoOpening: nothing to close here (a road end, a junction of undivided
         // roads, a divided road without an opening), shown quietly rather than as
         // a refusal, so sweeping along a road does not light every node red.
-        internal enum JunctionState { NotJunction, NoOpening, Refused, Closable, Draining, Updating, Closed, NotDrawn }
+        // RemovesTurns: can be closed, and closing removes the permitted turns
+        // across the median, which the tool asks about first.
+        internal enum JunctionState { NotJunction, NoOpening, Refused, Closable, RemovesTurns, Draining, Updating, Closed, NotDrawn }
 
         internal struct JunctionView
         {
@@ -287,11 +312,19 @@ namespace ConditionalMedians2
             internal string Detail;
             internal bool HasGeometry;
             internal MedianGeometry Geometry;
-            // The permitted turns that cross the median and keep it from closing.
+            // The permitted turns that run over the median, which a closure
+            // removes (drawn in pink, also at a junction refused for the lanes
+            // below).
             internal Bezier4x3[] Crossings;
+            // The permitted lanes straight through the junction that run over
+            // the median and keep it from closing (drawn in red).
+            internal Bezier4x3[] Blocking;
+            // How many permitted turns a closure removes.
+            internal int TurnsToRemove;
         }
 
         private readonly List<Bezier4x3> crossingCurves = new List<Bezier4x3>();
+        private readonly List<Bezier4x3> blockingCurves = new List<Bezier4x3>();
 
         internal JunctionView Describe(Entity node)
         {
@@ -353,17 +386,26 @@ namespace ConditionalMedians2
             }
             view.HasGeometry = true;
             view.Geometry = geometry;
-            crossingCurves.Clear();
-            if (!TurnRulesPermit(node, geometry, false, out string turns, crossingCurves))
+            if (!TurnRulesPermit(node, geometry, placement, false, out string refusal, out int turns, crossingCurves, blockingCurves))
             {
                 view.State = JunctionState.Refused;
                 view.Title = "Cannot close this junction yet";
-                view.Detail = turns;
+                view.Detail = refusal;
                 view.Crossings = crossingCurves.ToArray();
+                view.Blocking = blockingCurves.ToArray();
+                return view;
+            }
+            view.Title = geometry.Painted ? "Painted median" : "Median opening";
+            if (turns > 0)
+            {
+                view.State = JunctionState.RemovesTurns;
+                view.TurnsToRemove = turns;
+                view.Crossings = crossingCurves.ToArray();
+                view.Detail = $"{Turns(turns)} {(turns == 1 ? "crosses" : "cross")} the median (drawn in pink). " +
+                    $"Closing it removes {(turns == 1 ? "that turn" : "them")}; reopening gives {(turns == 1 ? "it" : "them")} back.";
                 return view;
             }
             view.State = JunctionState.Closable;
-            view.Title = geometry.Painted ? "Painted median" : "Median opening";
             if (geometry.Painted) view.Detail = "Closing continues its paint through the junction and removes the turns across it.";
             return view;
         }
@@ -412,8 +454,10 @@ namespace ConditionalMedians2
             if (requested != Entity.Null)
             {
                 Entity node = requested;
+                bool removeTurns = requestedRemoval;
                 requested = Entity.Null;
-                Toggle(node);
+                requestedRemoval = false;
+                Toggle(node, removeTurns);
             }
         }
 
@@ -421,7 +465,7 @@ namespace ConditionalMedians2
         // the panel's last change, not every closure confirmed after a load.
         private Entity lastToggled;
 
-        private void Toggle(Entity node)
+        private void Toggle(Entity node, bool removeTurns)
         {
             lastToggled = node;
             if (!CanMark(node))
@@ -444,10 +488,19 @@ namespace ConditionalMedians2
                 DiagnoseLayout(node, "toggle refused");
                 return;
             }
-            if (!TurnRulesPermit(node, geometry, true, out string turns))
+            if (!TurnRulesPermit(node, geometry, placement, true, out string refusal, out int turns))
             {
-                status = turns;
-                Mod.Log.Info($"Native median refused at junction {node.Index}: {turns}");
+                status = refusal;
+                Mod.Log.Info($"Native median refused at junction {node.Index}: {refusal}");
+                return;
+            }
+            // The tool asks before a closure removes permitted turns. A click
+            // that did not ask (the junction changed under the cursor) closes
+            // nothing; the next hover shows the turns, and a click asks.
+            if (turns > 0 && !removeTurns)
+            {
+                status = $"{Turns(turns)} {(turns == 1 ? "crosses" : "cross")} the median. Click the junction again to close it and remove {(turns == 1 ? "that turn" : "them")}.";
+                Mod.Log.Info($"Junction {node.Index} not closed: {turns} permitted turn(s) cross the median and their removal was not confirmed.");
                 return;
             }
             if (!geometry.Painted)
@@ -456,12 +509,19 @@ namespace ConditionalMedians2
                 PrepareRoad(placement.SecondRoad);
                 PrepareStems(node, placement);
             }
-            // Traffic is cut at once; the median is drawn once the junction has drained.
+            // Traffic is cut at once, the turns across the median with it; the
+            // median is drawn once the junction has drained.
             EntityManager.AddComponentData(node, placement);
             active[node] = geometry;
             draining[node] = new Drain { Started = simulation.frameIndex, Waiting = -1 };
-            status = "Closed to traffic. The median appears once the junction is clear.";
+            if (turns > 0)
+                Mod.Log.Info($"Junction {node.Index} closed, removing {turns} permitted turn(s) across the median as confirmed.");
+            status = turns > 0
+                ? $"Closed to traffic; {Turns(turns)} across the median removed. The median appears once the junction is clear."
+                : "Closed to traffic. The median appears once the junction is clear.";
         }
+
+        internal static string Turns(int count) => count == 1 ? "1 permitted turn" : $"{count} permitted turns";
 
         // Draws the median of each new closure once no vehicle near it holds one
         // of its cut crossing turns for a few checks in a row, or after about 30
@@ -508,17 +568,30 @@ namespace ConditionalMedians2
             return count;
         }
 
-        private bool TurnRulesPermit(Entity node, MedianGeometry geometry, bool log, out string reason,
-            List<Bezier4x3> crossings = null)
+        // Reads the junction's lanes for a closure. Refuses tracks, roundabouts,
+        // lanes still being built, a junction without car lanes, and permitted
+        // lanes straight through the junction that run over the median, which
+        // a closure never cuts. Counts the permitted turns that run over the
+        // median: the closure cuts every lane that does (MedianLaneBlock), so
+        // these are the turns it removes, which the tool asks about first.
+        // Turns already forbidden by the game's signs or Traffic go unasked.
+        // The turns' curves go to crossings, those of the lanes straight
+        // through that keep the junction from closing to blocking; a junction
+        // refused for anything else draws neither.
+        private bool TurnRulesPermit(Entity node, MedianGeometry geometry, ClosedMedian placement, bool log,
+            out string reason, out int turns, List<Bezier4x3> crossings = null, List<Bezier4x3> blocking = null)
         {
             reason = null;
+            turns = 0;
+            crossings?.Clear();
+            blocking?.Clear();
             if (!EntityManager.HasBuffer<SubLane>(node))
             {
                 reason = "The junction has no lanes yet.";
                 return false;
             }
             bool hasRoadLane = false;
-            int crossing = 0;
+            int through = 0;
             foreach (var item in EntityManager.GetBuffer<SubLane>(node, true))
             {
                 Entity lane = item.m_SubLane;
@@ -526,7 +599,7 @@ namespace ConditionalMedians2
                 if (EntityManager.HasComponent<TrackLane>(lane))
                 {
                     reason = "Tram or train tracks run through this junction.";
-                    return false;
+                    return NoCurves(crossings, blocking);
                 }
                 if (!EntityManager.HasComponent<CarLane>(lane) || !EntityManager.HasComponent<Curve>(lane) ||
                     EntityManager.HasComponent<MasterLane>(lane)) continue;
@@ -534,12 +607,12 @@ namespace ConditionalMedians2
                 if ((flags & CarLaneFlags.Roundabout) != 0)
                 {
                     reason = "This is a roundabout.";
-                    return false;
+                    return NoCurves(crossings, blocking);
                 }
                 if (!EntityManager.HasComponent<PrefabRef>(lane))
                 {
                     reason = "The junction's lanes are still being built.";
-                    return false;
+                    return NoCurves(crossings, blocking);
                 }
                 Entity prefab = EntityManager.GetComponentData<PrefabRef>(lane).m_Prefab;
                 if (!EntityManager.HasComponent<CarLaneData>(prefab) ||
@@ -548,23 +621,53 @@ namespace ConditionalMedians2
                 if ((flags & (CarLaneFlags.Forbidden | CarLaneFlags.Unsafe)) != 0) continue;
                 var curve = EntityManager.GetComponentData<Curve>(lane).m_Bezier;
                 // A built divider blocks any lane that would run over it. Paint
-                // only stops the turns that cross its line, the lanes the
-                // closure cuts (MedianLaneBlock): a lane that only runs over a
-                // wide painted strip without crossing its middle is left alone.
-                if (!(geometry.Painted ? geometry.CrossesGap(curve) : geometry.Hits(curve))) continue;
-                crossing++;
-                crossings?.Add(curve);
+                // only stops the turns that cross its line: a lane that only
+                // runs over a wide painted strip without crossing its middle is
+                // left alone.
+                if (!geometry.RunsOver(curve)) continue;
+                bool straight = EntityManager.TryGetComponent<Lane>(lane, out var ends) &&
+                    MedianGeometry.Between(ends.m_StartNode.GetOwnerIndex(), ends.m_EndNode.GetOwnerIndex(),
+                        placement.FirstRoad.Index, placement.SecondRoad.Index);
+                if (straight)
+                {
+                    through++;
+                    blocking?.Add(curve);
+                }
+                else
+                {
+                    turns++;
+                    crossings?.Add(curve);
+                }
                 if (log)
-                    Mod.Log.Info($"Connector {lane.Index} ({flags}) crosses the median from {geometry.Local(curve.a)} to {geometry.Local(curve.d)}.");
+                    Mod.Log.Info($"Connector {lane.Index} ({flags}) {(straight ? "runs straight through over" : "crosses")} " +
+                        $"the median from {geometry.Local(curve.a)} to {geometry.Local(curve.d)}.");
             }
-            if (crossing > 0)
+            if (through > 0)
             {
-                reason = $"{crossing} permitted turn{(crossing == 1 ? " crosses" : "s cross")} the median. " +
-                    "Forbid the turns across it first, with the game's turn signs or Traffic's lane connector.";
+                // The turns are drawn too, in the colour of the turns a closure
+                // removes, and the text says so.
+                reason = $"{through} permitted lane{(through == 1 ? "" : "s")} straight through the junction " +
+                    $"run{(through == 1 ? "s" : "")} over the median (red), where the approaches are out of line. " +
+                    "Remove going straight across on " + (through == 1 ? "that lane" : "those lanes") +
+                    " first, with Traffic's lane connector or the game's turn signs." +
+                    (turns == 1 ? " The turn across the median (pink) is removed with the closure."
+                        : turns > 1 ? $" The {turns} turns across the median (pink) are removed with the closure." : "");
                 return false;
             }
-            if (!hasRoadLane) reason = "No car lanes run through this junction.";
-            return hasRoadLane;
+            if (!hasRoadLane)
+            {
+                reason = "No car lanes run through this junction.";
+                return NoCurves(crossings, blocking);
+            }
+            return true;
+        }
+
+        // A junction refused for anything but lanes over its median draws none.
+        private static bool NoCurves(List<Bezier4x3> crossings, List<Bezier4x3> blocking)
+        {
+            crossings?.Clear();
+            blocking?.Clear();
+            return false;
         }
 
         // Why the last layout read refused a junction, for the panel and the log,
@@ -611,26 +714,96 @@ namespace ConditionalMedians2
             return TryLayout(node, ref placement, out geometry);
         }
 
+        // The median a tool's preview of a closed junction shows: the layout of
+        // the preview's copy of the junction, read as Refresh will read the
+        // junction once the preview is applied. Where the preview keeps both of
+        // the closure's roads (copies name them in Temp.m_Original; an upgraded
+        // road keeps its entity), the copy is read with those two.
+        // Where it keeps one (a road built onto the other approach splits it,
+        // and the pieces name no original), the copy is read as a closure
+        // following its split road reads it (TryFollowSplit). A road the tool
+        // replaces with a new one (flagged Replace or Combine: the game deletes
+        // the original and keeps the copy as a new road) counts as a new road,
+        // and a road the tool removes (flagged Delete) is left out, as the game
+        // leaves it out of the lanes it draws on the copy (ReadRoads). Fails
+        // where the preview leaves no median the closure would hold, and for a
+        // junction the tool removes. Layout names the copy's two through roads.
+        // The caller checks that the median keeps its kind, built or painted,
+        // as Refresh does.
+        internal bool TryPreviewGeometry(Entity copy, Entity original, out MedianGeometry geometry, out ClosedMedian layout)
+        {
+            geometry = default;
+            layout = default;
+            if (!EntityManager.TryGetComponent<ClosedMedian>(original, out var closed) ||
+                !EntityManager.HasBuffer<ConnectedEdge>(copy) ||
+                !EntityManager.TryGetComponent<Temp>(copy, out var junction) ||
+                (junction.m_Flags & TempFlags.Delete) != 0) return false;
+            Entity first = Entity.Null, second = Entity.Null;
+            foreach (var connection in EntityManager.GetBuffer<ConnectedEdge>(copy, true))
+            {
+                Entity edge = connection.m_Edge;
+                Entity source = edge;
+                if (EntityManager.TryGetComponent<Temp>(edge, out var temp))
+                {
+                    if ((temp.m_Flags & TempFlags.Delete) != 0) continue;
+                    if (temp.m_Original != Entity.Null && (temp.m_Flags & (TempFlags.Replace | TempFlags.Combine)) == 0)
+                        source = temp.m_Original;
+                }
+                if (source == closed.FirstRoad) first = edge;
+                else if (source == closed.SecondRoad) second = edge;
+            }
+            if (first != Entity.Null && second != Entity.Null)
+            {
+                layout = new ClosedMedian { FirstRoad = first, SecondRoad = second };
+                return TryLayout(copy, ref layout, out geometry);
+            }
+            if (first == Entity.Null && second == Entity.Null) return false;
+            Entity kept = first != Entity.Null ? first : second;
+            bool laidOut;
+            followingSplit = true;
+            try { laidOut = TryLayout(copy, ref layout, out geometry); }
+            finally { followingSplit = false; }
+            return laidOut && (layout.FirstRoad == kept || layout.SecondRoad == kept);
+        }
+
+        // The roads a junction is read with (TryLayout, TryPaintedLayout). A
+        // tool's preview of a junction lists the copy of a road the tool
+        // removes, flagged Delete, on the junction's copy, and draws the copy's
+        // lanes without that road (Game.Net.EdgeIterator skips it for a copy
+        // that stays): it is left out here too.
+        private readonly List<Entity> layoutRoads = new List<Entity>();
+
+        private void ReadRoads(Entity node)
+        {
+            layoutRoads.Clear();
+            bool copy = EntityManager.HasComponent<Temp>(node);
+            foreach (var connection in EntityManager.GetBuffer<ConnectedEdge>(node, true))
+            {
+                if (copy && EntityManager.TryGetComponent<Temp>(connection.m_Edge, out var temp) &&
+                    (temp.m_Flags & TempFlags.Delete) != 0) continue;
+                layoutRoads.Add(connection.m_Edge);
+            }
+        }
+
         private bool TryLayout(Entity node, ref ClosedMedian placement, out MedianGeometry geometry)
         {
             geometry = default;
             layoutRefusal = null;
             layoutBuilding = false;
             if (!CanMark(node)) return Refuse("That junction is gone.");
-            var edges = EntityManager.GetBuffer<ConnectedEdge>(node, true);
+            ReadRoads(node);
             // A road replaced this frame (split by a road built onto it, or
             // removed) is still listed beside its replacement until the game's
             // references catch up: the junction is read once it has settled.
-            foreach (var connection in edges)
-                if (EntityManager.HasComponent<Deleted>(connection.m_Edge)) return Building();
-            if (edges.Length < 2) return Nothing("This is a road end, not a junction.");
-            if (edges.Length > 4) return Refuse("More than four roads meet here.");
+            foreach (var road in layoutRoads)
+                if (EntityManager.HasComponent<Deleted>(road)) return Building();
+            if (layoutRoads.Count < 2) return Nothing("This is a road end, not a junction.");
+            if (layoutRoads.Count > 4) return Refuse("More than four roads meet here.");
 
             int count = 0;
             var arms = new Arm[4];
-            foreach (var connection in edges)
+            foreach (var edge in layoutRoads)
             {
-                Entity edge = connection.m_Edge;
                 if (!EntityManager.HasComponent<Edge>(edge) || !EntityManager.HasComponent<Curve>(edge) ||
                     !EntityManager.HasComponent<PrefabRef>(edge) || !EntityManager.HasComponent<Composition>(edge) ||
                     EntityManager.HasComponent<Deleted>(edge)) return Building();
@@ -698,7 +871,7 @@ namespace ConditionalMedians2
                 arms[count++] = arm;
             }
 
-            if (count < 2) return TryPaintedLayout(node, edges, ref placement, out geometry);
+            if (count < 2) return TryPaintedLayout(node, ref placement, out geometry);
             Arm first = arms[0];
             Arm second = arms[1];
             if (count == 3)
@@ -706,7 +879,7 @@ namespace ConditionalMedians2
                 // A T-junction whose side street is divided too: the through road
                 // is the pair that lines up, or the pair a closure already holds.
                 // The side street's median keeps its own end at the junction.
-                if (edges.Length != 3)
+                if (layoutRoads.Count != 3)
                     return Refuse("More than one divided road meets here. A divided side street is supported only at a T-junction.");
                 if (!ThroughPair(arms, placement, out first, out second))
                     return placement.FirstRoad != Entity.Null
@@ -820,8 +993,7 @@ namespace ConditionalMedians2
         // lane of each direction, so asymmetric roads and left-hand traffic
         // work alike; its width is what those lanes leave between them. At a
         // crossroads of two such roads the wider road is the one closed.
-        private bool TryPaintedLayout(Entity node, DynamicBuffer<ConnectedEdge> edges, ref ClosedMedian placement,
-            out MedianGeometry geometry)
+        private bool TryPaintedLayout(Entity node, ref ClosedMedian placement, out MedianGeometry geometry)
         {
             geometry = default;
             const string none = "No road with a median, built or painted, runs straight through this junction.";
@@ -831,15 +1003,14 @@ namespace ConditionalMedians2
             // would, but it exists: the new segment's lines may not be drawn yet
             // (its markings get their render data a frame or more later).
             bool checkNew = isNew && !followingSplit;
-            if (edges.Length < 3) return Nothing(none);
+            if (layoutRoads.Count < 3) return Nothing(none);
             int count = 0;
             var arms = new PaintedArm[4];
             // Why a road here with a raised median of its own is not one this
             // mod closes, if no painted road is found instead.
             string raised = null;
-            foreach (var connection in edges)
+            foreach (var edge in layoutRoads)
             {
-                Entity edge = connection.m_Edge;
                 if (!EntityManager.HasComponent<Edge>(edge) || !EntityManager.HasComponent<Curve>(edge) ||
                     !EntityManager.HasComponent<PrefabRef>(edge) || !EntityManager.HasComponent<Composition>(edge) ||
                     !EntityManager.HasComponent<EdgeGeometry>(edge) || EntityManager.HasComponent<Deleted>(edge))
@@ -1690,6 +1861,7 @@ namespace ConditionalMedians2
             pendingRenderMeshes.Clear();
             pendingCenteredMeshes.Clear();
             requested = Entity.Null;
+            requestedRemoval = false;
             lastToggled = Entity.Null;
             status = "";
         }

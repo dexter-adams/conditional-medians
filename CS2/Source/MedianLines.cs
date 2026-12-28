@@ -564,14 +564,21 @@ namespace ConditionalMedians2
 
         private static float3 Flat(float3 tangent) => tangent / math.max(0.0001f, math.length(tangent.xz));
 
-        // Whether a visible marking of the junction itself already runs along
+        // A visible marking of which something is drawn: not one cut away over
+        // its whole length (Game.Net.CutRange), as a closure hides the lines
+        // across its median (MedianLaneBlock).
+        private static bool IsDrawnMarking(EntityManager entities, Entity lane) =>
+            IsVisibleMarking(entities, lane) && !(entities.HasBuffer<Game.Net.CutRange>(lane) &&
+                MedianLaneBlockSystem.Whole(entities.GetBuffer<Game.Net.CutRange>(lane, true)));
+
+        // Whether a drawn marking of the junction itself already runs along
         // the curve, such as a line another mod draws through the junction.
         internal static bool Overlaps(EntityManager entities, List<Entity> lanes, Bezier4x3 curve)
         {
             if (lanes == null) return false;
             foreach (var lane in lanes)
             {
-                if (!IsVisibleMarking(entities, lane)) continue;
+                if (!IsDrawnMarking(entities, lane)) continue;
                 var other = entities.GetComponentData<Curve>(lane);
                 if (other.m_Length < 1f) continue;
                 float3 middle = MathUtils.Position(other.m_Bezier, 0.5f);
@@ -583,7 +590,7 @@ namespace ConditionalMedians2
             return false;
         }
 
-        // The stretches of the curve that a visible marking of the junction
+        // The stretches of the curve that a drawn marking of the junction
         // itself already paints (the game draws a piece of center line through
         // a T-junction), added as cuts so a painted median's continuation only
         // fills what that line leaves. Mouth -1: such a cut pairs with no stop bar.
@@ -593,7 +600,7 @@ namespace ConditionalMedians2
             int count = 0;
             foreach (var lane in lanes)
             {
-                if (!IsVisibleMarking(entities, lane)) continue;
+                if (!IsDrawnMarking(entities, lane)) continue;
                 var other = entities.GetComponentData<Curve>(lane);
                 if (other.m_Length < 1f) continue;
                 float3 middle = MathUtils.Position(other.m_Bezier, 0.5f);
