@@ -7,6 +7,7 @@ import styles from "./medians.module.scss";
 // matching the outline the tool draws on the median opening.
 const actions: Record<string, { hint: string; tone: string }> = {
   Closable: { hint: "Click to close the median opening.", tone: styles.toneClose },
+  RemovesTurns: { hint: "Click to close it and remove the turns across it. You will be asked first.", tone: styles.toneClose },
   Closed: { hint: "Click to reopen the median.", tone: styles.toneReopen },
   Draining: { hint: "Click to reopen the median.", tone: styles.toneReopen },
   Updating: { hint: "Click to reopen the median.", tone: styles.toneReopen },
@@ -32,7 +33,7 @@ export const MedianPanel = () => {
       header="Conditional Medians" onClose={toggleTool}>
       <div className={styles.intro}>
         Hover a junction on a road with a built-in or painted median. Click to close its median opening, or to reopen it.
-        Blue: can be closed. Orange: closed, click to reopen. Red: cannot be closed yet.
+        Blue: can be closed. Pink: permitted turns across the median, which closing removes after you confirm. Orange: closed, click to reopen. Red: cannot be closed yet.
       </div>
       <div className={styles.label}>Junction</div>
       {action ? (
