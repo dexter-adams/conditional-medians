@@ -389,7 +389,7 @@ namespace ConditionalMedians2
             if (!TurnRulesPermit(node, geometry, placement, false, out string refusal, out int turns, crossingCurves, blockingCurves))
             {
                 view.State = JunctionState.Refused;
-                view.Title = "Cannot close this junction yet";
+                view.Title = turnRefusalPasses ? "Cannot close this junction yet" : "Cannot close this junction";
                 view.Detail = refusal;
                 view.Crossings = crossingCurves.ToArray();
                 view.Blocking = blockingCurves.ToArray();
@@ -583,10 +583,12 @@ namespace ConditionalMedians2
         {
             reason = null;
             turns = 0;
+            turnRefusalPasses = false;
             crossings?.Clear();
             blocking?.Clear();
             if (!EntityManager.HasBuffer<SubLane>(node))
             {
+                turnRefusalPasses = true;
                 reason = "The junction has no lanes yet.";
                 return false;
             }
@@ -611,6 +613,7 @@ namespace ConditionalMedians2
                 }
                 if (!EntityManager.HasComponent<PrefabRef>(lane))
                 {
+                    turnRefusalPasses = true;
                     reason = "The junction's lanes are still being built.";
                     return NoCurves(crossings, blocking);
                 }
@@ -645,11 +648,16 @@ namespace ConditionalMedians2
             if (through > 0)
             {
                 // The turns are drawn too, in the colour of the turns a closure
-                // removes, and the text says so.
+                // removes, and the text says so. Only Traffic's lane connector
+                // is named: it takes the lane away. A straight-ahead lane
+                // forbidden with the game's sign stays in the route network at
+                // a cost, and the divider could then be drawn over it.
+                turnRefusalPasses = true;
                 reason = $"{through} permitted lane{(through == 1 ? "" : "s")} straight through the junction " +
                     $"run{(through == 1 ? "s" : "")} over the median (red), where the approaches are out of line. " +
-                    "Remove going straight across on " + (through == 1 ? "that lane" : "those lanes") +
-                    " first, with Traffic's lane connector or the game's turn signs." +
+                    (through == 1 ? "Remove that lane's straight-ahead connection"
+                        : "Remove those lanes' straight-ahead connections") +
+                    " first, with Traffic's lane connector." +
                     (turns == 1 ? " The turn across the median (pink) is removed with the closure."
                         : turns > 1 ? $" The {turns} turns across the median (pink) are removed with the closure." : "");
                 return false;
@@ -661,6 +669,13 @@ namespace ConditionalMedians2
             }
             return true;
         }
+
+        // Whether the last refusal by TurnRulesPermit is one that can pass: the
+        // junction's lanes are not built yet, or lanes straight through run
+        // over the median, which the player can remove. Tracks, a roundabout
+        // and a junction without car lanes stay refused, so the tool's title
+        // says "yet" only for the first kind.
+        private bool turnRefusalPasses;
 
         // A junction refused for anything but lanes over its median draws none.
         private static bool NoCurves(List<Bezier4x3> crossings, List<Bezier4x3> blocking)
@@ -906,7 +921,7 @@ namespace ConditionalMedians2
             bool sameRoadType = first.Prefab == second.Prefab;
             float bend = BendDegrees(first.Direction, second.Direction);
             if (bend > BendLimit)
-                return Refuse($"The divided road bends {bend:F1} degrees at the junction (over about {BendLimit:F0} degrees).");
+                return Refuse($"The divided road bends {bend:F1} degrees at the junction (over about {BendLimit:0.#} degrees).");
             // A road upgrade such as grass swaps the divider for another piece on
             // one segment at a time. A closure that already exists keeps blocking
             // traffic while its two dividers differ, and the renderer leaves the

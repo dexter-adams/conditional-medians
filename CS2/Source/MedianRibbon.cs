@@ -298,8 +298,13 @@ namespace ConditionalMedians2
             }
             if (!SlantFollowsBend(out float bend))
             {
-                reason = $"the road's end is cut on a slant across the median where the road bends " +
-                    $"({bend:F3} m by radian of turn, at most {SlantBend:F3})";
+                // Two tests can fail here, and the text gives the one that
+                // did: the slant times the turn, or a curb's direction
+                // leaving the road's end.
+                reason = "the road's end is cut on a slant across the median where the road bends " +
+                    (bend > SlantBend
+                        ? $"(slant times turn in radians: {bend:F3} m, at most {SlantBend:F3} m)"
+                        : "(a curb would leave the road's end more than about a degree off the road's direction)");
                 return false;
             }
             var a = Section(0f);

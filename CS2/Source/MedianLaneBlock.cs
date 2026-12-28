@@ -721,7 +721,13 @@ namespace ConditionalMedians2
                     ComponentType.ReadWrite<PathOwner>(), ComponentType.ReadOnly<PathElement>(),
                     ComponentType.ReadOnly<CarCurrentLane>(), ComponentType.ReadOnly<CarNavigationLane>(),
                     ComponentType.ReadOnly<UpdateFrame>() },
-                None = new[] { ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Temp>() }
+                // Not a car that has not left its building yet: the game's
+                // navigation and car systems skip it as well. Nor one out of
+                // control in an accident: the game's car systems skip it, and
+                // its navigation empties its path, so it plans again when it
+                // drives on.
+                None = new[] { ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Temp>(),
+                    ComponentType.ReadOnly<Game.Objects.TripSource>(), ComponentType.ReadOnly<Game.Vehicles.OutOfControl>() }
             });
         }
 

@@ -1163,12 +1163,16 @@ namespace ConditionalMedians2
         }
 
         // Makes a side's drawn pieces match the desired ones, reusing the
-        // entities where the prefabs match.
+        // entities where the prefabs match and every line is still there.
+        // Changed stops at the first line that is gone, and does not look at
+        // the lines at all when the junction or a source changed, so a line
+        // removed by something else can reach this point.
         private void Apply(Entity node, List<Piece> existing)
         {
             bool reuse = existing.Count == desired.Count;
             for (int i = 0; reuse && i < existing.Count; i++)
-                reuse = existing[i].Prefab == desired[i].Prefab;
+                reuse = existing[i].Prefab == desired[i].Prefab && EntityManager.Exists(existing[i].Entity) &&
+                    !EntityManager.HasComponent<Deleted>(existing[i].Entity);
             if (reuse)
             {
                 for (int i = 0; i < existing.Count; i++)

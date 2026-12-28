@@ -996,7 +996,11 @@ namespace ConditionalMedians2
             EdgeNodeGeometry a, EdgeNodeGeometry b, float3 aLeft, float3 aRight, float3 bLeft, float3 bRight,
             StripContext strip)
         {
-            foreach (var connection in EntityManager.GetBuffer<ConnectedEdge>(node, true))
+            // A copy of the junction's roads: MapStrip and StripOff can add a
+            // component to a side street, and the game's list must not be read
+            // across such a change.
+            using (var edges = EntityManager.GetBuffer<ConnectedEdge>(node, true).ToNativeArray(Allocator.Temp))
+            foreach (var connection in edges)
             {
                 Entity edge = connection.m_Edge;
                 if (edge == first || edge == second || !ReadApproach(node, edge, out bool starts, out var street)) continue;

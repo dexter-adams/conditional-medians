@@ -24,7 +24,8 @@ using SubLane = Game.Net.SubLane;
 namespace ConditionalMedians2
 {
     // A read-only check of the game's lane lists, written to the mod log while
-    // diagnostics.txt exists. It looks for master and slave lanes whose index
+    // diagnostics.txt holds the line lanes=on (the file alone does not start
+    // it). It looks for master and slave lanes whose index
     // ranges do not fit the lane list of their owner, names them, and lists the
     // cars that are on one or whose route leads over one. It changes nothing:
     // it only reads components and buffers on the main thread and writes log
@@ -229,7 +230,7 @@ namespace ConditionalMedians2
         private bool capNoted;
         private bool plainCapNoted;
         private bool carCapNoted;
-        // Whether diagnostics were already on when the city loaded, so that
+        // Whether the check was already on when the city loaded, so that
         // "after the load" is true of the times in the log.
         private bool sinceLoad;
         private float startedAt;
@@ -334,7 +335,7 @@ namespace ConditionalMedians2
             capNoted = false;
             plainCapNoted = false;
             carCapNoted = false;
-            sinceLoad = MedianDiagnostics.Enabled;
+            sinceLoad = MedianDiagnostics.Lanes;
             scans = 0;
             detailLines = 0;
             plainLines = 0;
@@ -360,7 +361,7 @@ namespace ConditionalMedians2
 
         protected override void OnUpdate()
         {
-            if (!MedianDiagnostics.Enabled || stopped) return;
+            if (!MedianDiagnostics.Lanes || stopped) return;
             var game = GameManager.instance;
             if (game == null || game.gameMode != GameMode.Game || game.isGameLoading) return;
             float now = UnityEngine.Time.unscaledTime;
@@ -485,7 +486,7 @@ namespace ConditionalMedians2
             OrderFindings();
             var summary = new StringBuilder();
             summary.Append("DIAG lane lists: scan ").Append(scans).Append(", ").Append((now - startedAt).ToString("F0", Plain))
-                .Append(" s after ").Append(sinceLoad ? "the load" : "diagnostics were switched on").Append(": ")
+                .Append(" s after ").Append(sinceLoad ? "the load" : "the check was switched on").Append(": ")
                 .Append(masterCount).Append(" master lanes (").Append(badMasters).Append(" bad");
             if (fatalMasters != 0) summary.Append(", ").Append(fatalMasters).Append(" of them FATAL");
             summary.Append("), ").Append(slaveCount).Append(" slave lanes (").Append(badSlaves).Append(" bad");
